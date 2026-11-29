@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 67;
+    private const MODULE_BUILD = 68;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -24,6 +24,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
 
     /** Verhindert Rekursion ensureInstanceOperational → ApplyChanges */
     private bool $applyChangesInProgress = false;
+    private int $pixooLockDepth = 0;
 
     private const PIXEL_SIZE = 64;
     private const LEFT_PAD = 2;
@@ -70,13 +71,10 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** Gefülltes Dreieck: 2 = Spitze plus eine Reihe (3 Pixel breit). */
     private const FLOW_ARROW_DEPTH = 2;
     private const FLOW_STEP_SEC = 2;
-    /**
-     * Zahlen, Richtungen und die Batteriefüllung stehen im Bild und wechseln höchstens alle 3 Sekunden.
-     * Der Animationsschritt geht sofort, ein neuer Wertestand ebenfalls.
-     * Diese Pause gilt nur, wenn der Schlüssel sich ändert, ohne dass der Stand neu war.
-     */
-    private const FLOW_GIF_MIN_SEC = 10;
+    /** Zahlen, Richtungen und die Batteriefüllung stehen im Bild und wechseln höchstens alle 3 Sekunden. */
     private const FLOW_VALUE_SEC = 3;
+    /** Kleinster Abstand zwischen zwei Bildern. Schnellere Folgen bringen den HTTP-Dienst des Pixoo zum Absturz. */
+    private const PIXOO_MIN_FRAME_SEC = 3;
     /** Freie Pixel im Batteriesymbol: 9 Zeilen mal 6 Spalten. Die Anzahl folgt dem Ladestand, die Farbe gilt für alle gesetzten Pixel. */
     private const BATTERY_FILL_PIXELS = 54;
     private const BATTERY_FILL_RED = 18;
@@ -143,11 +141,12 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** Max. SMARD-Chunk-GETs pro Lauf (jeder blockiert den Modul-Worker); zu wenig → kein Preis in der Ecke */
     private const SMARD_MAX_CHUNK_REQUESTS = 5;
 
-    /** Nach so vielen Pixoo-Fehlern schweres Init (GIF) pausieren; leichter PixooSync läuft weiter */
+    /** Nach so vielen Fehlern in Folge gilt das Pixoo als offline. */
     private const PIXOO_MAX_CONSECUTIVE_FAILS = 3;
-    private const PIXOO_HEAVY_HTTP_COOLDOWN_SEC = 300;
-    /** Kurze Pause nur für schwere Init-Pfade nach Fehlserie */
-    private const PIXOO_LIGHT_HTTP_COOLDOWN_SEC = 60;
+    /** Abstände der Erreichbarkeitsprobe im Offline-Zustand (Sekunden); der letzte gilt danach dauerhaft. */
+    private const PIXOO_OFFLINE_PROBE_SEC = [30, 60, 120, 300];
+    /** Wartezeit auf die Sperre für Neuaufbau und Formular (ms); der Werte-Takt wartet nicht. */
+    private const PIXOO_LOCK_WAIT_MS = 5000;
 
     /** cURL: Transfer abbrechen, wenn zu lange keine Bytes ankommen (hängende Leseposition trotz CONNECT) */
     private const HTTP_LOW_SPEED_BYTES_PER_SEC = 1;
@@ -194,6 +193,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $this->RegisterPropertyInteger('PixooNightHourTo', 6);
         $this->RegisterPropertyBoolean('PixooHourlyReinit', true);
         $this->RegisterPropertyInteger('PixooDisplayRefreshMinutes', self::DISPLAY_REFRESH_DEFAULT_MINUTES);
+        $this->RegisterPropertyInteger('PixooMinFrameSec', self::PIXOO_MIN_FRAME_SEC);
 
         $this->RegisterPropertyInteger('HmRealPowerPlusVar', 0);
         $this->RegisterPropertyInteger('HmRealPowerMinusVar', 0);
@@ -261,9 +261,13 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $switchPres = $usePresArray ? ['PROFILE' => '~Switch'] : '~Switch';
         $this->RegisterVariableBoolean('GraphicMode', 'Grafikmodus (Energiefluss)', $switchPres, 8);
         $this->EnableAction('GraphicMode');
+        $flowFresh = !is_int(@IPS_GetObjectIDByIdent('FlowAnimation', $this->InstanceID))
+            || @IPS_GetObjectIDByIdent('FlowAnimation', $this->InstanceID) <= 0;
         $this->RegisterVariableBoolean('FlowAnimation', 'Flussanimation', $switchPres, 9);
         $this->EnableAction('FlowAnimation');
-        $this->SetValue('FlowAnimation', true);
+        if ($flowFresh) {
+            $this->SetValue('FlowAnimation', true);
+        }
 
         // SMAPX_*: Symcon erzeugt globale Funktionen aus public-Methoden (scripts/__generated.inc.php).
         $this->RegisterTimer('Update', 0, 'SMAPX_UpdateValues($_IPS[\'TARGET\']);');
@@ -313,6 +317,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'PixooNightHourTo' => 6,
             'PixooHourlyReinit' => true,
             'PixooDisplayRefreshMinutes' => self::DISPLAY_REFRESH_DEFAULT_MINUTES,
+            'PixooMinFrameSec' => self::PIXOO_MIN_FRAME_SEC,
             'HmRealPowerPlusVar' => 0,
             'HmRealPowerMinusVar' => 0,
             'Wr1String1Var' => 0,
@@ -367,6 +372,10 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         if (array_key_exists('UpdateIntervalSeconds', $data['configuration'])) {
             $u = self::migrateCoerceInt($data['configuration']['UpdateIntervalSeconds']);
             $data['configuration']['UpdateIntervalSeconds'] = max(self::UPDATE_INTERVAL_MIN_SEC, $u);
+        }
+        if (array_key_exists('PixooMinFrameSec', $data['configuration'])) {
+            $f = self::migrateCoerceInt($data['configuration']['PixooMinFrameSec']);
+            $data['configuration']['PixooMinFrameSec'] = max(self::PIXOO_MIN_FRAME_SEC, $f);
         }
         foreach (self::obsoleteConfigurationKeys() as $k) {
             unset($data['configuration'][$k]);
@@ -1769,7 +1778,12 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $timerOff = $updateMs <= 0;
 
         $pixooIp = trim($this->ReadPropertyString('PixooIp'));
-        $pixooRecovery = $pixooIp !== '' ? $this->evaluatePixooDisplayRecovery($pixooIp, $intervalSec) : null;
+        $pixooRecovery = null;
+        if ($pixooIp !== '' && !$this->isPixooOffline()) {
+            $this->withPixooLock(0, function () use (&$pixooRecovery, $pixooIp, $intervalSec): void {
+                $pixooRecovery = $this->evaluatePixooDisplayRecovery($pixooIp, $intervalSec);
+            });
+        }
 
         if (!$valuesStale && !$timerOff && ($pixooRecovery === null || !$pixooRecovery['needs'])) {
             return;
@@ -1788,9 +1802,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         }
         $this->SendDebug('Watchdog', 'Wiederherstellung: ' . implode('; ', $reasons), 0);
 
-        $this->SetBuffer('PixooFailCount', '0');
-        $this->SetBuffer('PixooHeavyPausedUntil', '');
-        $this->SetBuffer('PixooLightPausedUntil', '');
         $this->ensureTimerDefinitions();
         $this->ensureKernelLifecycleMessages();
         $this->startActiveTimers();
@@ -2316,16 +2327,65 @@ class PIXOOEnergyViewer extends IPSModuleStrict
      * @param array{consumption: float, generation: float, net: float, batteryPercent: ?float, batteryPower: ?float} $values
      * @param bool $lightSync Werte-Zyklus: nur Texte, solange das GIF noch gilt
      * @param bool $heavyInit Frame erzwingen (zuerst Kanal Custom, dann GIF und Texte)
-     * @param bool $bypassCooldown manuelles/stündliches Reinit und Watchdog ignorieren HTTP-Pause
+     * @param bool $forceProbe manuelles/stündliches Reinit und Watchdog prüfen auch im Offline-Zustand sofort
      */
     private function syncPixooDisplay(
         array $values,
         bool $lightSync = false,
         bool $heavyInit = false,
-        bool $bypassCooldown = false
+        bool $forceProbe = false
+    ): void {
+        $this->withPixooLock($heavyInit ? self::PIXOO_LOCK_WAIT_MS : 0, function () use ($values, $lightSync, $heavyInit, $forceProbe): void {
+            $this->syncPixooDisplayLocked($values, $lightSync, $heavyInit, $forceProbe);
+        });
+    }
+
+    /**
+     * Alle Pixoo-Zugriffe laufen nacheinander. Der kleine Webserver im Pixoo stürzt bei gleichzeitigen Anfragen ab.
+     * Ist die Sperre belegt, entfällt der Lauf. Verschachtelte Aufrufe im selben Lauf gehen direkt durch.
+     */
+    private function withPixooLock(int $waitMs, callable $fn): bool
+    {
+        if ($this->pixooLockDepth > 0) {
+            $fn();
+
+            return true;
+        }
+        $name = 'SMAPX_Pixoo_' . $this->InstanceID;
+        $useSemaphore = function_exists('IPS_SemaphoreEnter');
+        if ($useSemaphore && !IPS_SemaphoreEnter($name, $waitMs)) {
+            $this->SendDebug('Pixoo', 'Anderer Pixoo-Zugriff läuft — dieser Lauf entfällt.', 0);
+
+            return false;
+        }
+        $this->pixooLockDepth++;
+        try {
+            $fn();
+        } finally {
+            $this->pixooLockDepth--;
+            if ($useSemaphore) {
+                IPS_SemaphoreLeave($name);
+            }
+        }
+
+        return true;
+    }
+
+    /** @param array{consumption: float, generation: float, net: float, batteryPercent: ?float, batteryPower: ?float} $values */
+    private function syncPixooDisplayLocked(
+        array $values,
+        bool $lightSync,
+        bool $heavyInit,
+        bool $forceProbe
     ): void {
         $pixooIp = trim($this->ReadPropertyString('PixooIp'));
         if ($pixooIp === '') {
+            return;
+        }
+        if (!$this->requireCurlExtension('Pixoo')) {
+            return;
+        }
+        if (!$this->pixooOfflineGate($pixooIp, $forceProbe)) {
             return;
         }
         $values = $this->graphicShownValues($values);
@@ -2333,21 +2393,15 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $frameKey = $this->getPixooFrameKey($values);
         $lastKey = $this->GetBuffer('PixooFrameKey');
         $modeChanged = str_starts_with($lastKey, 'flow|') !== str_starts_with($frameKey, 'flow|');
-        $needFrame = $heavyInit || $modeChanged || $this->pixooFrameNeedsPush($pixooIp);
+        $needFrame = $heavyInit || $modeChanged || $this->pixooFrameNeedsPush();
         if (!$needFrame && $lightSync && $this->shouldSkipDuplicatePixooSync($values)) {
-            return;
-        }
-        if (!$bypassCooldown && $this->shouldSkipPixooHttp(true)) {
-            return;
-        }
-        if (!$this->requireCurlExtension('Pixoo')) {
             return;
         }
 
         try {
             if ($needFrame) {
                 $this->pushPixooFrame($pixooIp, $values);
-                $this->recordPixooHttpSuccess(false);
+                $this->recordPixooHttpSuccess();
                 $this->markPixooSyncCompleted($values);
                 $this->SendDebug('Pixoo', 'Kanal Custom, danach GIF und Leistungsdaten', 0);
                 return;
@@ -2362,80 +2416,85 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             if ($this->graphicGifDue($values, $frameKey)) {
                 $this->PixooSendBackground($pixooIp, $this->renderBackgroundFrame($values));
                 $this->clearPixooHttpText($pixooIp);
-                // Ein neues Bild kann die Helligkeit zurücksetzen. Deshalb nach jedem Bild erneut senden.
-                $this->PixooSetBrightness($pixooIp, $eff);
-                $this->SetBuffer('PixooLastBrightness', (string) $eff);
                 $this->rememberPixooFrame($values, $frameKey);
             }
-            $this->recordPixooHttpSuccess($lightSync);
+            $this->recordPixooHttpSuccess();
             $this->markPixooSyncCompleted($values);
         } catch (\Throwable $e) {
-            $this->SetBuffer('PixooInited', '0');
-            $this->SetBuffer('PixooGifReady', '0');
-            $this->SetBuffer('PixooChannelIndex', '');
-            if (!$bypassCooldown) {
-                $this->recordPixooHttpFailure(true);
+            if ($needFrame) {
+                $this->SetBuffer('PixooInited', '0');
+                $this->SetBuffer('PixooGifReady', '0');
+                $this->SetBuffer('PixooChannelIndex', '');
             }
+            $this->SetBuffer('PixooLastGifAt', (string) time());
+            $this->recordPixooHttpFailure();
             $this->SendDebug('Pixoo', 'syncPixooDisplay: ' . $e->getMessage(), 0);
         }
     }
 
-    private function shouldSkipPixooHeavyHttp(): bool
+    private function isPixooOffline(): bool
     {
-        return $this->shouldSkipPixooHttpByBuffer('PixooHeavyPausedUntil');
+        return $this->GetBuffer('PixooOfflineSince') !== '';
     }
 
-    private function shouldSkipPixooHttp(bool $lightSync): bool
+    /**
+     * Offline: nur eine leichte Probe in wachsenden Abständen, kein Bild.
+     * Klappt die Probe, folgt ein einziger Neuaufbau.
+     */
+    private function pixooOfflineGate(string $ip, bool $forceProbe): bool
     {
-        if ($lightSync) {
-            return $this->shouldSkipPixooHttpByBuffer('PixooLightPausedUntil');
-        }
-        return $this->shouldSkipPixooHeavyHttp()
-            || $this->shouldSkipPixooHttpByBuffer('PixooLightPausedUntil');
-    }
-
-    private function shouldSkipPixooHttpByBuffer(string $bufferKey): bool
-    {
-        $untilRaw = $this->GetBuffer($bufferKey);
-        $until = is_numeric($untilRaw) ? (int) $untilRaw : 0;
-        if ($until > time()) {
+        if (!$this->isPixooOffline()) {
             return true;
         }
-        if ($until > 0 && $until <= time()) {
-            $this->SetBuffer($bufferKey, '');
+        $next = (int) $this->GetBuffer('PixooNextProbeAt');
+        if (!$forceProbe && time() < $next) {
+            return false;
         }
-        return false;
+        if ($this->pixooGetChannelIndex($ip) === null) {
+            $delays = self::PIXOO_OFFLINE_PROBE_SEC;
+            $step = min((int) $this->GetBuffer('PixooProbeStep') + 1, count($delays) - 1);
+            $this->SetBuffer('PixooProbeStep', (string) $step);
+            $this->SetBuffer('PixooNextProbeAt', (string) (time() + $delays[$step]));
+            $this->SendDebug('Pixoo', 'Offline — nächste Probe in ' . $delays[$step] . ' s.', 0);
+
+            return false;
+        }
+        $this->SetBuffer('PixooInited', '0');
+        $this->SetBuffer('PixooGifReady', '0');
+        $this->recordPixooHttpSuccess();
+
+        return true;
     }
 
-    private function recordPixooHttpSuccess(bool $lightSync): void
+    private function recordPixooHttpSuccess(): void
     {
         $this->SetBuffer('PixooFailCount', '0');
-        if ($lightSync) {
-            $this->SetBuffer('PixooLightPausedUntil', '');
-        } else {
-            $this->SetBuffer('PixooHeavyPausedUntil', '');
-            $this->SetBuffer('PixooLightPausedUntil', '');
+        if (!$this->isPixooOffline()) {
+            return;
         }
+        $since = (int) $this->GetBuffer('PixooOfflineSince');
+        $this->SetBuffer('PixooOfflineSince', '');
+        $this->SetBuffer('PixooProbeStep', '');
+        $this->SetBuffer('PixooNextProbeAt', '');
+        $this->SendDebug('Pixoo', 'Wieder erreichbar nach ' . max(0, time() - $since) . ' s.', 0);
     }
 
-    private function recordPixooHttpFailure(bool $lightSync): void
+    private function recordPixooHttpFailure(): void
     {
         $n = (int) $this->GetBuffer('PixooFailCount') + 1;
         $this->SetBuffer('PixooFailCount', (string) $n);
-        if ($n < self::PIXOO_MAX_CONSECUTIVE_FAILS) {
+        if ($n < self::PIXOO_MAX_CONSECUTIVE_FAILS || $this->isPixooOffline()) {
             return;
         }
         $this->SetBuffer('PixooFailCount', '0');
-        $cooldown = $lightSync
-            ? self::PIXOO_LIGHT_HTTP_COOLDOWN_SEC
-            : self::PIXOO_HEAVY_HTTP_COOLDOWN_SEC;
-        $bufferKey = $lightSync ? 'PixooLightPausedUntil' : 'PixooHeavyPausedUntil';
-        $pauseUntil = time() + $cooldown;
-        $this->SetBuffer($bufferKey, (string) $pauseUntil);
+        $this->SetBuffer('PixooOfflineSince', (string) time());
+        $this->SetBuffer('PixooProbeStep', '0');
+        $this->SetBuffer('PixooNextProbeAt', (string) (time() + self::PIXOO_OFFLINE_PROBE_SEC[0]));
+        $this->SetBuffer('PixooInited', '0');
+        $this->SetBuffer('PixooGifReady', '0');
         $this->SendDebug(
             'Pixoo',
-            ($lightSync ? 'Leichter' : 'Schwerer') . ' HTTP nach ' . self::PIXOO_MAX_CONSECUTIVE_FAILS
-            . ' Fehlern für ' . $cooldown . ' s pausiert (Werte laufen weiter).',
+            'Offline nach ' . self::PIXOO_MAX_CONSECUTIVE_FAILS . ' Fehlern — nur noch Proben, Werte laufen weiter.',
             0
         );
     }
@@ -2540,15 +2599,18 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             if ($values === null) {
                 $values = $this->getCachedEnergyValuesForPixoo();
             }
-            $this->SetBuffer('PixooInited', '0');
-            $this->SetBuffer('PixooHeavyPausedUntil', '');
-            $this->SetBuffer('PixooLightPausedUntil', '');
             $pixooIp = trim($this->ReadPropertyString('PixooIp'));
-            if ($resetPipeline && $pixooIp !== '') {
-                $this->resetPixooDrawPipeline($pixooIp);
-            }
-            $this->syncPixooDisplay($values, false, true, true);
-            return $this->GetBuffer('PixooInited') === '1';
+            $ran = $this->withPixooLock(self::PIXOO_LOCK_WAIT_MS, function () use ($values, $resetPipeline, $pixooIp): void {
+                if ($resetPipeline && $this->isPixooOffline()) {
+                    return;
+                }
+                $this->SetBuffer('PixooInited', '0');
+                if ($resetPipeline && $pixooIp !== '') {
+                    $this->resetPixooDrawPipeline($pixooIp);
+                }
+                $this->syncPixooDisplay($values, false, true, !$resetPipeline);
+            });
+            return $ran && $this->GetBuffer('PixooInited') === '1';
         } catch (\Throwable $e) {
             $this->SetBuffer('PixooInited', '0');
             $this->SendDebug('Pixoo', 'HeavyReinitDisplay: ' . $e->getMessage(), 0);
@@ -3315,14 +3377,10 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         return (float) $s;
     }
 
-    /** GIF fehlt oder der sichtbare Kanal ist nicht mehr Custom. Ein stehendes Bild wird nicht minütlich ersetzt. */
-    private function pixooFrameNeedsPush(string $ip): bool
+    /** GIF fehlt. Den Kanal prüft nur der Watchdog, nicht jeder Werte-Lauf. */
+    private function pixooFrameNeedsPush(): bool
     {
-        if ($this->GetBuffer('PixooGifReady') !== '1' || $this->GetBuffer('PixooInited') !== '1') {
-            return true;
-        }
-        $onCustom = $this->pixooDrawChannelState($ip);
-        return $onCustom === false;
+        return $this->GetBuffer('PixooGifReady') !== '1' || $this->GetBuffer('PixooInited') !== '1';
     }
 
     /**
@@ -3347,6 +3405,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         } catch (\Throwable $e) {
             $this->SendDebug('Pixoo', 'ResetHttpGifId vor Neuaufbau: ' . $e->getMessage(), 0);
         }
+        $this->SetBuffer('PixooPicId', '');
         $this->SetBuffer('PixooChannelIndex', '0');
         $this->SetBuffer('PixooGifReady', '0');
     }
@@ -3365,6 +3424,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'CustomPageIndex' => self::PIXOO_CUSTOM_PAGE,
         ]);
         $eff = $this->getEffectivePixooBrightness();
+        // Beim Neuaufbau die Bildnummer im Pixoo immer zurücksetzen, damit Zähler und Gerät gleich stehen.
+        $this->SetBuffer('PixooPicId', '');
         $this->PixooSendBackground($ip, $this->renderBackgroundFrame($values));
         $this->clearPixooHttpText($ip);
         $this->PixooSendItemList(
@@ -3393,17 +3454,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $this->SetBuffer('PixooInited', '1');
         $this->SetBuffer('PixooLastHeavyGifAt', (string) time());
         $this->rememberPixooFrame($values, $this->getPixooFrameKey($values));
-    }
-
-    /** @return bool|null true = Custom, false = anderer Kanal, null = Abfrage fehlgeschlagen */
-    private function pixooDrawChannelState(string $ip): ?bool
-    {
-        $ch = $this->pixooGetChannelIndex($ip);
-        if ($ch === null) {
-            return null;
-        }
-        $this->SetBuffer('PixooChannelIndex', (string) $ch);
-        return $ch === self::PIXOO_CHANNEL_CUSTOM;
     }
 
     /**
@@ -3555,27 +3605,43 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         ]);
     }
 
+    /** Die Bildnummer zählt das Modul selbst; das spart vor jedem Bild die Abfrage GetHttpGifId. */
     private function PixooSendBackground(string $ip, string $frame): void
     {
-        $picId = $this->PixooGetPicId($ip) + 1;
-        if ($picId < 1 || $picId > self::PIXOO_GIF_ID_RESET_ABOVE) {
-            try {
-                $this->pixooPostCommand($ip, ['Command' => 'Draw/ResetHttpGifId']);
-            } catch (\Throwable $resetError) {
-                $this->SendDebug('Pixoo', 'Draw/ResetHttpGifId: ' . $resetError->getMessage(), 0);
-            }
-            $picId = 1;
+        $picId = self::nextPixooPicId($this->GetBuffer('PixooPicId'));
+        if ($picId === 1) {
+            $this->resetPixooGifId($ip);
         }
         try {
             $this->sendBackgroundGif($ip, $picId, $frame);
         } catch (\Throwable $e) {
             $this->SendDebug('Pixoo', 'SendHttpGif erneut nach ResetHttpGifId: ' . $e->getMessage(), 0);
-            try {
-                $this->pixooPostCommand($ip, ['Command' => 'Draw/ResetHttpGifId']);
-            } catch (\Throwable $resetError) {
-                $this->SendDebug('Pixoo', 'Draw/ResetHttpGifId: ' . $resetError->getMessage(), 0);
-            }
-            $this->sendBackgroundGif($ip, 1, $frame);
+            $this->SetBuffer('PixooPicId', '');
+            $this->resetPixooGifId($ip);
+            $picId = 1;
+            $this->sendBackgroundGif($ip, $picId, $frame);
+        }
+        $this->SetBuffer('PixooPicId', (string) $picId);
+    }
+
+    /** Leerer oder ungültiger Zähler und alles über der Grenze beginnen wieder bei 1. */
+    private static function nextPixooPicId(string $lastRaw): int
+    {
+        $last = is_numeric($lastRaw) ? (int) $lastRaw : 0;
+        $next = $last + 1;
+        if ($last < 1 || $next > self::PIXOO_GIF_ID_RESET_ABOVE) {
+            return 1;
+        }
+
+        return $next;
+    }
+
+    private function resetPixooGifId(string $ip): void
+    {
+        try {
+            $this->pixooPostCommand($ip, ['Command' => 'Draw/ResetHttpGifId']);
+        } catch (\Throwable $resetError) {
+            $this->SendDebug('Pixoo', 'Draw/ResetHttpGifId: ' . $resetError->getMessage(), 0);
         }
     }
 
@@ -3597,21 +3663,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
                 'PicID' => $picId,
                 'PicSpeed' => $speed,
                 'PicData' => base64_encode(substr($frames, $offset * $frameLen, $frameLen)),
-            ], self::PIXOO_HTTP_TIMEOUT_SEC);
+            ], self::PIXOO_GIF_HTTP_TIMEOUT_SEC);
         }
-    }
-
-    private function PixooGetPicId(string $ip): int
-    {
-        try {
-            $j = $this->pixooPostCommand($ip, ['Command' => 'Draw/GetHttpGifId']);
-            if (isset($j['PicId'])) {
-                return (int) $j['PicId'];
-            }
-        } catch (\Throwable $e) {
-            $this->SendDebug('Pixoo', 'Draw/GetHttpGifId: ' . $e->getMessage(), 0);
-        }
-        return 1;
     }
 
     /**
@@ -3885,10 +3938,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         if ($encoded === false) {
             return $shown;
         }
-        $previous = $held !== null ? $this->graphicContentKey($held) : '';
-        if ($this->graphicContentKey($shown) !== $previous) {
-            $this->SetBuffer('PixooShownFresh', '1');
-        }
         $this->SetBuffer('PixooShownValues', $encoded);
         $this->SetBuffer('PixooShownAt', (string) $now);
 
@@ -4043,12 +4092,18 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         if ($frameKey === $this->GetBuffer('PixooFrameKey')) {
             return false;
         }
-        if ($this->GetBuffer('PixooShownFresh') === '1') {
-            return true;
-        }
-        $last = (int) $this->GetBuffer('PixooLastGifAt');
 
-        return $last <= 0 || (time() - $last) >= self::FLOW_GIF_MIN_SEC;
+        return self::pixooFrameGapElapsed((int) $this->GetBuffer('PixooLastGifAt'), time(), $this->getPixooMinFrameSec());
+    }
+
+    private static function pixooFrameGapElapsed(int $lastAt, int $now, int $minSec): bool
+    {
+        return $lastAt <= 0 || $lastAt > $now || ($now - $lastAt) >= $minSec;
+    }
+
+    private function getPixooMinFrameSec(): int
+    {
+        return max(self::PIXOO_MIN_FRAME_SEC, $this->ReadPropertyInteger('PixooMinFrameSec'));
     }
 
     /**
@@ -4059,7 +4114,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $this->SetBuffer('PixooFrameKey', $frameKey);
         $this->SetBuffer('PixooFlowKey', $this->getPixooFlowKey($values));
         $this->SetBuffer('PixooLastGifAt', (string) time());
-        $this->SetBuffer('PixooShownFresh', '0');
     }
 
     /**

@@ -66,6 +66,13 @@
             "minimum": 15
         },
         {
+            "type": "NumberSpinner",
+            "name": "PixooMinFrameSec",
+            "caption": "Mindestabstand zwischen zwei Bildern auf dem Pixoo (Sekunden, mindestens 3)",
+            "digits": 0,
+            "minimum": 3
+        },
+        {
             "type": "ExpansionPanel",
             "caption": "Pixoo: Helligkeit (Tag & Nacht)",
             "expanded": false,
