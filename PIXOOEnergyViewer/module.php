@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 66;
+    private const MODULE_BUILD = 67;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -4633,9 +4633,10 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         ?int $phase
     ): void {
         $vertical = $dir === 'd' || $dir === 'u';
+        $arrows = $active && $phase === null;
         $start = $from;
         $end = $to;
-        if ($active) {
+        if ($arrows) {
             if ($tip === $to) {
                 $end = $to - self::FLOW_ARROW_DEPTH;
             } else {
@@ -4650,13 +4651,14 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         if (!$active) {
             return;
         }
-        $this->flowArrow($px, $vertical ? $fixed : $tip, $vertical ? $tip : $fixed, $dir, $rgb);
-        if ($phase === null) {
+        if ($arrows) {
+            $this->flowArrow($px, $vertical ? $fixed : $tip, $vertical ? $tip : $fixed, $dir, $rgb);
+
             return;
         }
         $points = $vertical
-            ? $this->flowRangeV($fixed, $tip === $to ? $start : $end, $tip === $to ? $end : $start)
-            : $this->flowRangeH($tip === $to ? $start : $end, $tip === $to ? $end : $start, $fixed);
+            ? $this->flowRangeV($fixed, $tip === $to ? $from : $to, $tip === $to ? $to : $from)
+            : $this->flowRangeH($tip === $to ? $from : $to, $tip === $to ? $to : $from, $fixed);
         $this->flowPulse($px, $phase, $points, $rgb);
     }
 
