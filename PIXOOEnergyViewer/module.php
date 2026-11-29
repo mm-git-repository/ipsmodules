@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 63;
+    private const MODULE_BUILD = 64;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -521,7 +521,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         try {
             $configSnapshot = $this->takeSourceVariableConfigurationSnapshot();
             $this->ensureConfigurationDefaults();
-            $this->migrateDisplayRefreshInterval();
             $creating = $this->getInstanceStatus() === self::IS_CREATING;
             $invokeParent = $this->shouldInvokeParentApplyChanges();
             if ($invokeParent) {
@@ -546,7 +545,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
                 $this->loadSourceVariableIdBackup(),
                 $configSnapshot
             );
-            if ($restoredFromBackup > 0 && $invokeParent) {
+            if ($restoredFromBackup > 0) {
+                // Zurückgeschriebene Variablen müssen übernommen werden, sonst bleibt Status 201 stehen.
                 parent::ApplyChanges();
                 $this->SendDebug(
                     'Konfiguration',
@@ -1334,26 +1334,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         IPS_SetVariableProfileDigits('SMAPX.kWh', 1);
     }
 
-    /** Einmalig: der alte Standard 60 Minuten wird 30. Ein später selbst gesetzter Wert bleibt. */
-    private function migrateDisplayRefreshInterval(): void
-    {
-        if ($this->GetBuffer('DisplayRefreshMigrated') === '1') {
-            return;
-        }
-        $this->SetBuffer('DisplayRefreshMigrated', '1');
-        try {
-            $minutes = $this->ReadPropertyInteger('PixooDisplayRefreshMinutes');
-        } catch (\Throwable) {
-            return;
-        }
-        if ($minutes !== 60 || !function_exists('IPS_SetProperty')) {
-            return;
-        }
-        IPS_SetProperty($this->InstanceID, 'PixooDisplayRefreshMinutes', self::DISPLAY_REFRESH_DEFAULT_MINUTES);
-        parent::ApplyChanges();
-        $this->SendDebug('Konfiguration', 'Neuaufbau von 60 auf 30 Minuten gesetzt.', 0);
-    }
-
     private function moduleVariableMissing(string $ident): bool
     {
         $id = @IPS_GetObjectIDByIdent($ident, $this->InstanceID);
@@ -2053,10 +2033,13 @@ class PIXOOEnergyViewer extends IPSModuleStrict
 
     private function getDisplayRefreshIntervalMinutes(): int
     {
-        return max(
-            self::DISPLAY_REFRESH_MIN_MINUTES,
-            $this->ReadPropertyInteger('PixooDisplayRefreshMinutes')
-        );
+        $minutes = $this->ReadPropertyInteger('PixooDisplayRefreshMinutes');
+        // Der alte Standard 60 gilt als 30. Die Eigenschaft selbst bleibt unangetastet.
+        if ($minutes === 60) {
+            $minutes = self::DISPLAY_REFRESH_DEFAULT_MINUTES;
+        }
+
+        return max(self::DISPLAY_REFRESH_MIN_MINUTES, $minutes);
     }
 
     /** MessageSink: gleiches Intervall wie UpdateIntervalSeconds; Timer: immer ausführen. */
@@ -2478,7 +2461,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         if (!$this->ReadPropertyBoolean('Active')) {
             return;
         }
-        $this->runHeavyReinitCore();
+        // Nur der Timer verlässt den Custom-Kanal und setzt den Zeichner im Pixoo zurück.
+        $this->runHeavyReinitCore(true);
     }
 
     /** Manuell / Formular: schweres Init mit Hintergrund-GIF. */
@@ -2547,7 +2531,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         return 'Display-Init fehlgeschlagen — Meldungsarchiv Kategorie „Pixoo“ prüfen.';
     }
 
-    private function runHeavyReinitCore(): bool
+    private function runHeavyReinitCore(bool $resetPipeline = false): bool
     {
         try {
             $values = $this->updateEnergyValues();
@@ -2558,7 +2542,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->SetBuffer('PixooHeavyPausedUntil', '');
             $this->SetBuffer('PixooLightPausedUntil', '');
             $pixooIp = trim($this->ReadPropertyString('PixooIp'));
-            if ($pixooIp !== '') {
+            if ($resetPipeline && $pixooIp !== '') {
                 $this->resetPixooDrawPipeline($pixooIp);
             }
             $this->syncPixooDisplay($values, false, true, true);
