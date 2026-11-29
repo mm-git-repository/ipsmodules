@@ -56,7 +56,7 @@
         {
             "type": "CheckBox",
             "name": "PixooHourlyReinit",
-            "caption": "Regelmäßiger Neuaufbau der Anzeige (wie Button „Display neu initialisieren“: eigener Kanal, Hintergrundbild und Texte)"
+            "caption": "Regelmäßig ein neues Bild senden, ohne den Anzeigekanal zu wechseln"
         },
         {
             "type": "NumberSpinner",
@@ -68,9 +68,9 @@
         {
             "type": "NumberSpinner",
             "name": "PixooMinFrameSec",
-            "caption": "Mindestabstand zwischen zwei Bildern auf dem Pixoo (Sekunden, mindestens 3)",
+            "caption": "Mindestabstand zwischen zwei Bildern auf dem Pixoo (Sekunden, mindestens 30)",
             "digits": 0,
-            "minimum": 3
+            "minimum": 30
         },
         {
             "type": "ExpansionPanel",

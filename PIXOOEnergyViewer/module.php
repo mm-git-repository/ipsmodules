@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 68;
+    private const MODULE_BUILD = 69;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -73,8 +73,11 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     private const FLOW_STEP_SEC = 2;
     /** Zahlen, Richtungen und die Batteriefüllung stehen im Bild und wechseln höchstens alle 3 Sekunden. */
     private const FLOW_VALUE_SEC = 3;
-    /** Kleinster Abstand zwischen zwei Bildern. Schnellere Folgen bringen den HTTP-Dienst des Pixoo zum Absturz. */
-    private const PIXOO_MIN_FRAME_SEC = 3;
+    /**
+     * Kleinster Abstand zwischen zwei Bildern.
+     * Alle 3 Sekunden ein Vollbild füllt den HTTP-Dienst; nach etwa zwei Stunden setzt er Verbindungen zurück.
+     */
+    private const PIXOO_MIN_FRAME_SEC = 30;
     /** Freie Pixel im Batteriesymbol: 9 Zeilen mal 6 Spalten. Die Anzahl folgt dem Ladestand, die Farbe gilt für alle gesetzten Pixel. */
     private const BATTERY_FILL_PIXELS = 54;
     private const BATTERY_FILL_RED = 18;
@@ -2516,14 +2519,25 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         return false;
     }
 
-    /** Display-Refresh-Timer: gleiches schweres Init wie Button „Display neu initialisieren“. */
+    /**
+     * Display-Refresh-Timer: ein Bild über den bestehenden Kanal.
+     * Kanal 0 und ResetHttpGifId lassen den HTTP-Dienst stehen, deshalb macht das der Timer nicht.
+     */
     public function ReinitDisplay(): void
     {
         if (!$this->ReadPropertyBoolean('Active')) {
             return;
         }
-        // Nur der Timer verlässt den Custom-Kanal und setzt den Zeichner im Pixoo zurück.
-        $this->runHeavyReinitCore(true);
+        $this->SetBuffer('PixooFrameKey', '');
+        try {
+            $values = $this->updateEnergyValues();
+            if ($values === null) {
+                $values = $this->getCachedEnergyValuesForPixoo();
+            }
+            $this->syncPixooDisplay($values, true, false, true);
+        } catch (\Throwable $e) {
+            $this->SendDebug('Pixoo', 'ReinitDisplay: ' . $e->getMessage(), 0);
+        }
     }
 
     /** Manuell / Formular: schweres Init mit Hintergrund-GIF. */
@@ -3424,8 +3438,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'CustomPageIndex' => self::PIXOO_CUSTOM_PAGE,
         ]);
         $eff = $this->getEffectivePixooBrightness();
-        // Beim Neuaufbau die Bildnummer im Pixoo immer zurücksetzen, damit Zähler und Gerät gleich stehen.
-        $this->SetBuffer('PixooPicId', '');
         $this->PixooSendBackground($ip, $this->renderBackgroundFrame($values));
         $this->clearPixooHttpText($ip);
         $this->PixooSendItemList(
@@ -4020,7 +4032,9 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             return 'text|' . $this->graphicContentKey($values);
         }
 
-        return 'flow|' . $this->flowPhaseKey() . '|' . $this->graphicContentKey($values);
+        // Der Animationsschritt löst kein Bild aus. Ein Schritt alle 2 Sekunden ist ein Vollbild
+        // und legt den HTTP-Dienst nach einiger Zeit lahm. Der Schritt steht im nächsten Wertebild.
+        return 'flow|' . $this->graphicContentKey($values);
     }
 
     /**
@@ -4032,11 +4046,11 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     {
         $s = $this->flowState($values);
         $parts = [
-            (string) (int) round($values['consumption']),
-            (string) (int) round($values['generation']),
-            (string) (int) round($values['net']),
+            (string) self::pixooWattStep($values['consumption']),
+            (string) self::pixooWattStep($values['generation']),
+            (string) self::pixooWattStep($values['net']),
             $values['batteryPercent'] === null ? '' : (string) (int) round($values['batteryPercent']),
-            $values['batteryPower'] === null ? '' : (string) (int) round($values['batteryPower']),
+            $values['batteryPower'] === null ? '' : (string) self::pixooWattStep($values['batteryPower']),
             $s['pv'] ? '1' : '0',
             (string) $s['grid'],
             $s['battery'] === null ? 'n' : (string) $s['battery'],
@@ -4099,6 +4113,12 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     private static function pixooFrameGapElapsed(int $lastAt, int $now, int $minSec): bool
     {
         return $lastAt <= 0 || $lastAt > $now || ($now - $lastAt) >= $minSec;
+    }
+
+    /** Erst eine Änderung um 50 W ergibt ein neues Bild. Die gezeichnete Zahl bleibt der echte Wert. */
+    private static function pixooWattStep(float $watts): int
+    {
+        return (int) (round($watts / 50) * 50);
     }
 
     private function getPixooMinFrameSec(): int
