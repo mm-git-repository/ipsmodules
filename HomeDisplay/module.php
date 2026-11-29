@@ -13,7 +13,9 @@ class HomeDisplay extends IPSModuleStrict
     private const MODULE_ID = '{4E8A1C67-9D32-4B5F-A6E1-0C7B2F94D813}';
     private const LIBRARY_ID = '{078F2CCC-248B-E9F8-37A2-89E15868706B}';
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 35;
+    private const MODULE_BUILD = 36;
+    private const SERVICE_RETRY_MS = 5000;
+    private const SERVICE_RETRY_MAX = 24;
 
     private string $lastFetchHint = '';
     private const ADMIN_MODULE = '{A91D4C52-6E70-4B3A-8F15-3D9C7B2E64A0}';
@@ -46,6 +48,7 @@ class HomeDisplay extends IPSModuleStrict
         $this->RegisterPropertyString('DeviceId', '');
         $this->RegisterPropertyBoolean('EpdServerFrame', false);
         $this->RegisterTimer('RefreshCameraCache', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'RefreshCameraCache\', \'\');');
+        $this->RegisterTimer('ServiceRetry', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'ServiceRetry\', \'\');');
 
         $this->RegisterVariableString('PairingState', 'Kopplung', '', 1);
         $this->RegisterVariableString('AdapterUrl', 'Dienstadresse', '', 2);
@@ -72,6 +75,7 @@ class HomeDisplay extends IPSModuleStrict
         if (!$this->ReadPropertyBoolean('Active')) {
             $this->SetStatus(104);
             $this->SetValue('AdapterUrl', '');
+            $this->stopServiceRetry();
             $this->syncService();
             $this->syncCameraTimer();
             return;
@@ -80,6 +84,11 @@ class HomeDisplay extends IPSModuleStrict
         $this->SetValue('AdapterUrl', $url);
         $this->refreshPairingLabel();
         $this->SetStatus($url === '' ? 203 : 102);
+        if ($url === '') {
+            $this->startServiceRetry();
+        } else {
+            $this->stopServiceRetry();
+        }
         $this->subscribeLayoutVariables();
         $this->syncCameraTimer();
     }
@@ -135,10 +144,20 @@ class HomeDisplay extends IPSModuleStrict
         return $encoded === false ? $raw : $encoded;
     }
 
-    /** Setzt die Dienstadresse. Aufruf aus der Verwaltung, weil die Variable von außen nur lesbar ist. */
+    /**
+     * Setzt die Dienstadresse. Aufruf aus der Verwaltung, weil die Variable von außen nur lesbar ist.
+     * Eine aktive Anzeige übernimmt dabei den Status, damit sie nach einem Modulupdate nicht auf 203 stehen bleibt.
+     */
     public function SetAdapterUrl(string $Url): void
     {
         $this->SetValue('AdapterUrl', $Url);
+        if (!$this->ReadPropertyBoolean('Active')) {
+            return;
+        }
+        $this->SetStatus($Url === '' ? 203 : 102);
+        if ($Url !== '') {
+            $this->stopServiceRetry();
+        }
     }
 
     /** Setzt den Anzeigestatus. Aufruf aus einer anderen Anzeige, weil die Variable von außen nur lesbar ist. */
@@ -500,6 +519,9 @@ class HomeDisplay extends IPSModuleStrict
             case 'RefreshCameraCache':
                 $this->refreshCameraCache();
                 return;
+            case 'ServiceRetry':
+                $this->retryService();
+                return;
             default:
                 $this->SendDebug('Editor', 'Unbekannte Aktion ' . $Ident, 0);
         }
@@ -785,25 +807,76 @@ class HomeDisplay extends IPSModuleStrict
             return 0;
         }
         foreach ($ids as $id) {
-            if (IPS_GetProperty((int) $id, 'Active')) {
+            try {
+                $active = @IPS_GetProperty((int) $id, 'Active');
+            } catch (Throwable $e) {
+                continue;
+            }
+            if ($active) {
                 return (int) $id;
             }
         }
         return 0;
     }
 
+    /** Nach einem Modulupdate ist die Verwaltung oft noch nicht geladen. Die Anzeige fragt dann alle 5 Sekunden erneut. */
+    private function startServiceRetry(): void
+    {
+        $this->SetBuffer('ServiceRetryCount', '0');
+        $this->SetTimerInterval('ServiceRetry', self::SERVICE_RETRY_MS);
+        $this->SendDebug('Dienst', 'Kein Dienst gefunden, neuer Versuch in ' . (self::SERVICE_RETRY_MS / 1000) . ' s', 0);
+    }
+
+    private function stopServiceRetry(): void
+    {
+        $this->SetTimerInterval('ServiceRetry', 0);
+        $this->SetBuffer('ServiceRetryCount', '0');
+    }
+
+    private function retryService(): void
+    {
+        if (!$this->ReadPropertyBoolean('Active')) {
+            $this->stopServiceRetry();
+            return;
+        }
+        $attempt = (int) $this->GetBuffer('ServiceRetryCount') + 1;
+        $this->SetBuffer('ServiceRetryCount', (string) $attempt);
+        $url = $this->syncService();
+        if ($url !== '') {
+            $this->SetValue('AdapterUrl', $url);
+            $this->SetStatus(102);
+            $this->refreshPairingLabel();
+            $this->stopServiceRetry();
+            $this->SendDebug('Dienst', 'Dienst nach ' . $attempt . ' Versuchen gefunden', 0);
+            return;
+        }
+        if ($attempt >= self::SERVICE_RETRY_MAX) {
+            $this->SetTimerInterval('ServiceRetry', 0);
+            $this->SendDebug('Dienst', 'Aufgegeben nach ' . $attempt . ' Versuchen', 0);
+        }
+    }
+
     /** Lässt die Verwaltung den Dienst einrichten und liefert dessen Adresse, leer ohne Verwaltung. */
     private function syncService(): string
     {
         $admin = $this->adminInstanceId();
-        if ($admin === 0 || !function_exists('HDADM_SyncService')) {
+        if ($admin === 0) {
+            $this->SendDebug('Dienst', 'Keine aktive Verwaltungsinstanz gefunden', 0);
+            return '';
+        }
+        if (!function_exists('HDADM_SyncService')) {
+            $this->SendDebug('Dienst', 'HDADM_SyncService fehlt, die Verwaltung ist noch nicht geladen', 0);
             return '';
         }
         try {
             if (!$this->ReadPropertyBoolean('Active')) {
                 return (string) HDADM_MoveService($admin, $this->InstanceID);
             }
-            return (string) HDADM_SyncService($admin);
+            $url = (string) HDADM_SyncService($admin);
+            if ($url === '') {
+                $this->SendDebug('Dienst', 'Die Verwaltung liefert noch keine Adresse', 0);
+            }
+            return $url;
         } catch (Throwable $e) {
             $this->SendDebug('Dienst', $e->getMessage(), 0);
             return '';
