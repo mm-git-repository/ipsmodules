@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 64;
+    private const MODULE_BUILD = 65;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -4186,49 +4186,21 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $hubY = 27;
 
         $c = $s['pv'] ? $pvColor : $dim;
-        $this->flowVLine($px, $hubX, 16, $hubY - 1, $c);
-        if ($s['pv']) {
-            if ($phase === null) {
-                $this->flowArrow($px, $hubX, 22, 'd', $c);
-            } else {
-                $this->flowPulse($px, $phase, $this->flowRangeV($hubX, 16, $hubY - 1), $c);
-            }
-        }
+        $this->paintFlowLeg($px, $hubX, 16, $hubY - 1, $hubY - 1, 'd', $c, $s['pv'], $phase);
 
         $c = $s['grid'] === 1 ? $red : ($s['grid'] === -1 ? $green : $dim);
-        $this->flowHLine($px, 11, $hubX - 1, $hubY, $c);
-        if ($s['grid'] !== 0) {
-            if ($phase === null) {
-                $this->flowArrow($px, 21, $hubY, $s['grid'] === 1 ? 'r' : 'l', $c);
-            } else {
-                $from = $s['grid'] === 1 ? 11 : $hubX - 1;
-                $to = $s['grid'] === 1 ? $hubX - 1 : 11;
-                $this->flowPulse($px, $phase, $this->flowRangeH($from, $to, $hubY), $c);
-            }
-        }
+        $gridTip = $s['grid'] === 1 ? $hubX - 1 : 11;
+        $gridDir = $s['grid'] === 1 ? 'r' : 'l';
+        $this->paintFlowLeg($px, $hubY, 11, $hubX - 1, $gridTip, $gridDir, $c, $s['grid'] !== 0, $phase);
 
         $c = $s['battery'] === 1 ? $green : ($s['battery'] === -1 ? $red : $dim);
-        $this->flowHLine($px, $hubX + 1, 53, $hubY, $c);
-        if ($s['battery'] === 1 || $s['battery'] === -1) {
-            if ($phase === null) {
-                $this->flowArrow($px, 43, $hubY, $s['battery'] === 1 ? 'r' : 'l', $c);
-            } else {
-                $from = $s['battery'] === 1 ? $hubX + 1 : 53;
-                $to = $s['battery'] === 1 ? 53 : $hubX + 1;
-                $this->flowPulse($px, $phase, $this->flowRangeH($from, $to, $hubY), $c);
-            }
-        }
+        $batteryTip = $s['battery'] === 1 ? 53 : $hubX + 1;
+        $batteryDir = $s['battery'] === 1 ? 'r' : 'l';
+        $this->paintFlowLeg($px, $hubY, $hubX + 1, 53, $batteryTip, $batteryDir, $c, $s['battery'] === 1 || $s['battery'] === -1, $phase);
 
         $c = $s['house'] ? $houseColor : $dim;
         $houseY = 45;
-        $this->flowVLine($px, $hubX, $hubY + 1, $houseY - 2, $c);
-        if ($s['house']) {
-            if ($phase === null) {
-                $this->flowArrow($px, $hubX, 33, 'd', $c);
-            } else {
-                $this->flowPulse($px, $phase, $this->flowRangeV($hubX, $hubY + 1, $houseY - 2), $c);
-            }
-        }
+        $this->paintFlowLeg($px, $hubX, $hubY + 1, $houseY - 2, $houseY - 2, 'd', $c, $s['house'], $phase);
         $px[$hubY * $size + $hubX] = 0xc8c8c8;
 
         $this->flowSprite($px, 26, 0, [
@@ -4642,26 +4614,74 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     }
 
     /**
-     * Pfeilspitze mit der Spitze auf ($x, $y).
+     * Linie und, bei Fluss, ein gefülltes Dreieck an dem Ende, zu dem der Strom fließt.
+     * $fixed ist bei einer senkrechten Linie die x-Spalte, bei einer waagerechten die y-Zeile.
+     *
+     * @param list<int> $px
+     */
+    private function paintFlowLeg(
+        array &$px,
+        int $fixed,
+        int $from,
+        int $to,
+        int $tip,
+        string $dir,
+        int $rgb,
+        bool $active,
+        ?int $phase
+    ): void {
+        $vertical = $dir === 'd' || $dir === 'u';
+        $start = $from;
+        $end = $to;
+        if ($active) {
+            if ($tip === $to) {
+                $end = $to - 3;
+            } else {
+                $start = $from + 3;
+            }
+        }
+        if ($vertical) {
+            $this->flowVLine($px, $fixed, $start, $end, $rgb);
+        } else {
+            $this->flowHLine($px, $start, $end, $fixed, $rgb);
+        }
+        if (!$active) {
+            return;
+        }
+        $this->flowArrow($px, $vertical ? $fixed : $tip, $vertical ? $tip : $fixed, $dir, $rgb);
+        if ($phase === null) {
+            return;
+        }
+        $points = $vertical
+            ? $this->flowRangeV($fixed, $tip === $to ? $start : $end, $tip === $to ? $end : $start)
+            : $this->flowRangeH($tip === $to ? $start : $end, $tip === $to ? $end : $start, $fixed);
+        $this->flowPulse($px, $phase, $points, $rgb);
+    }
+
+    /**
+     * Gefülltes Dreieck, drei Pixel tief, Spitze auf ($x, $y).
      *
      * @param list<int> $px
      */
     private function flowArrow(array &$px, int $x, int $y, string $dir, int $rgb): void
     {
-        $this->flowSet($px, $x, $y, $rgb);
-        switch ($dir) {
-            case 'd':
-                $this->flowSet($px, $x - 1, $y - 1, $rgb);
-                $this->flowSet($px, $x + 1, $y - 1, $rgb);
-                break;
-            case 'r':
-                $this->flowSet($px, $x - 1, $y - 1, $rgb);
-                $this->flowSet($px, $x - 1, $y + 1, $rgb);
-                break;
-            case 'l':
-                $this->flowSet($px, $x + 1, $y - 1, $rgb);
-                $this->flowSet($px, $x + 1, $y + 1, $rgb);
-                break;
+        for ($i = 0; $i < 3; $i++) {
+            for ($w = -$i; $w <= $i; $w++) {
+                switch ($dir) {
+                    case 'd':
+                        $this->flowSet($px, $x + $w, $y - $i, $rgb);
+                        break;
+                    case 'u':
+                        $this->flowSet($px, $x + $w, $y + $i, $rgb);
+                        break;
+                    case 'r':
+                        $this->flowSet($px, $x - $i, $y + $w, $rgb);
+                        break;
+                    case 'l':
+                        $this->flowSet($px, $x + $i, $y + $w, $rgb);
+                        break;
+                }
+            }
         }
     }
 
