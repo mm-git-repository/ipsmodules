@@ -351,8 +351,14 @@
             "onClick": "echo SMAPX_HeavyReinitDisplayFeedback($id);"
         },
         {
+            "type": "Button",
+            "name": "FlowAnimationButton",
+            "caption": "Flussanimation",
+            "onClick": "SMAPX_ToggleDisplayOptionFromForm($id, 'FlowAnimation');"
+        },
+        {
             "type": "Label",
-            "caption": "Grafikmodus: Energiefluss mit PV oben, Netz links, Batterie rechts und Haus unten. Die Batterie füllt sich mit dem Ladestand. Bei 0 % bleibt sie leer. Bis etwa 33 % sind alle Pixel rot, bis etwa 67 % gelb, darüber grün. Die Variable „Flussanimation“ schaltet die laufende Richtung an oder zeigt ein Standbild mit Pfeilen. Umschalten über den Schalter oben oder die Variable „Grafikmodus (Energiefluss)“."
+            "caption": "Grafikmodus: Energiefluss mit PV oben, Netz links, Batterie rechts und Haus unten. Die Batterie füllt sich mit dem Ladestand. Bei 0 % bleibt sie leer. Bis etwa 33 % sind alle Pixel rot, bis etwa 67 % gelb, darüber grün. Der Knopf „Flussanimation“ stellt die laufende Richtung aus und zeigt dann Pfeile."
         }
     ],
     "status": [

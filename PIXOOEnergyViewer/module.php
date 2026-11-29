@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 62;
+    private const MODULE_BUILD = 63;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -1481,6 +1481,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'ShowDateButton' => ['ShowDate', 'Datum'],
             'ShowHouseTotalButton' => ['ShowHouseTotal', 'Hausverbrauch heute'],
             'ShowGridTotalButton' => ['ShowGridTotal', 'Netzbezug heute'],
+            'FlowAnimationButton' => ['FlowAnimation', 'Flussanimation'],
         ];
     }
 
@@ -1499,7 +1500,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** Formular-Knopf schaltet den Schalter um und schickt das Bild sofort neu. */
     public function ToggleDisplayOptionFromForm(string $ident): void
     {
-        if (!in_array($ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal'], true)) {
+        if (!in_array($ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal', 'FlowAnimation'], true)) {
             return;
         }
         $this->setDisplayOption($ident, !$this->displayOption($ident));
