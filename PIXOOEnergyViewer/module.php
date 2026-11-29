@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 65;
+    private const MODULE_BUILD = 66;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -67,6 +67,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
      * dieselbe Größe wie das Standbild bei ausgeschalteter Animation.
      */
     private const FLOW_FRAMES = 8;
+    /** Gefülltes Dreieck: 2 = Spitze plus eine Reihe (3 Pixel breit). */
+    private const FLOW_ARROW_DEPTH = 2;
     private const FLOW_STEP_SEC = 2;
     /**
      * Zahlen, Richtungen und die Batteriefüllung stehen im Bild und wechseln höchstens alle 3 Sekunden.
@@ -4635,9 +4637,9 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $end = $to;
         if ($active) {
             if ($tip === $to) {
-                $end = $to - 3;
+                $end = $to - self::FLOW_ARROW_DEPTH;
             } else {
-                $start = $from + 3;
+                $start = $from + self::FLOW_ARROW_DEPTH;
             }
         }
         if ($vertical) {
@@ -4659,13 +4661,13 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     }
 
     /**
-     * Gefülltes Dreieck, drei Pixel tief, Spitze auf ($x, $y).
+     * Gefülltes Dreieck, Spitze auf ($x, $y). Die Tiefe steht in FLOW_ARROW_DEPTH.
      *
      * @param list<int> $px
      */
     private function flowArrow(array &$px, int $x, int $y, string $dir, int $rgb): void
     {
-        for ($i = 0; $i < 3; $i++) {
+        for ($i = 0; $i < self::FLOW_ARROW_DEPTH; $i++) {
             for ($w = -$i; $w <= $i; $w++) {
                 switch ($dir) {
                     case 'd':
