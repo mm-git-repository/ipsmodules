@@ -85,7 +85,14 @@
             "Batterieladung": "Batterieladung",
             "Batterieentladung": "Batterieentladung",
             "Grafikmodus (Energiefluss)": "Grafikmodus (Energiefluss)",
-            "Flussanimation": "Flussanimation"
+            "Flussanimation": "Flussanimation",
+            "Tageszähler laufen im Modul und gehen um Mitternacht auf 0. Hausverbrauch heute steht rechts unten grau, links daneben der aktuelle Verbrauch. Netzbezug heute steht grau zwischen Netzleistung und Strompreis.": "Tageszähler laufen im Modul und gehen um Mitternacht auf 0. Hausverbrauch heute steht rechts unten grau, links daneben der aktuelle Verbrauch. Netzbezug heute steht grau zwischen Netzleistung und Strompreis.",
+            "Hausverbrauch heute": "Hausverbrauch heute",
+            "✔ Hausverbrauch heute": "✔ Hausverbrauch heute",
+            "Netzbezug heute": "Netzbezug heute",
+            "✔ Netzbezug heute": "✔ Netzbezug heute",
+            "Hausverbrauch heute anzeigen": "Hausverbrauch heute anzeigen",
+            "Netzbezug heute anzeigen": "Netzbezug heute anzeigen"
         },
         "de_DE": {
             "Vorschau": "Vorschau",
@@ -172,7 +179,14 @@
             "Batterieladung": "Batterieladung",
             "Batterieentladung": "Batterieentladung",
             "Grafikmodus (Energiefluss)": "Grafikmodus (Energiefluss)",
-            "Flussanimation": "Flussanimation"
+            "Flussanimation": "Flussanimation",
+            "Tageszähler laufen im Modul und gehen um Mitternacht auf 0. Hausverbrauch heute steht rechts unten grau, links daneben der aktuelle Verbrauch. Netzbezug heute steht grau zwischen Netzleistung und Strompreis.": "Tageszähler laufen im Modul und gehen um Mitternacht auf 0. Hausverbrauch heute steht rechts unten grau, links daneben der aktuelle Verbrauch. Netzbezug heute steht grau zwischen Netzleistung und Strompreis.",
+            "Hausverbrauch heute": "Hausverbrauch heute",
+            "✔ Hausverbrauch heute": "✔ Hausverbrauch heute",
+            "Netzbezug heute": "Netzbezug heute",
+            "✔ Netzbezug heute": "✔ Netzbezug heute",
+            "Hausverbrauch heute anzeigen": "Hausverbrauch heute anzeigen",
+            "Netzbezug heute anzeigen": "Netzbezug heute anzeigen"
         }
     }
 }

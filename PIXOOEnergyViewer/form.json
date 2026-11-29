@@ -186,6 +186,22 @@
                             "onClick": "SMAPX_SetDateFormatFromForm($id, 4);"
                         }
                     ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Tageszähler laufen im Modul und gehen um Mitternacht auf 0. Hausverbrauch heute steht rechts unten grau, links daneben der aktuelle Verbrauch. Netzbezug heute steht grau zwischen Netzleistung und Strompreis."
+                },
+                {
+                    "type": "Button",
+                    "name": "ShowHouseTotalButton",
+                    "caption": "Hausverbrauch heute",
+                    "onClick": "SMAPX_ToggleDisplayOptionFromForm($id, 'ShowHouseTotal');"
+                },
+                {
+                    "type": "Button",
+                    "name": "ShowGridTotalButton",
+                    "caption": "Netzbezug heute",
+                    "onClick": "SMAPX_ToggleDisplayOptionFromForm($id, 'ShowGridTotal');"
                 }
             ]
         },

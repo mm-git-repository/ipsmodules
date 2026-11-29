@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 61;
+    private const MODULE_BUILD = 62;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -90,7 +90,10 @@ class PIXOOEnergyViewer extends IPSModuleStrict
 
     /** Display-Refresh-Timer: Mindestintervall und Standard (Minuten) */
     private const DISPLAY_REFRESH_MIN_MINUTES = 15;
-    private const DISPLAY_REFRESH_DEFAULT_MINUTES = 60;
+    private const DISPLAY_REFRESH_DEFAULT_MINUTES = 30;
+
+    /** Lücke, ab der ein Tageszähler den Abschnitt nicht mehr addiert. */
+    private const DAY_ENERGY_GAP_MAX_SEC = 120;
     private const SMARD_FETCH_MS = 900000;
 
     /** Kurz-Debounce: identischer Pixoo-Inhalt nicht zweimal innerhalb 1 s (z. B. SMARD direkt nach Update-Timer) */
@@ -227,6 +230,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         if (!IPS_VariableProfileExists('SMAPX.Text')) {
             IPS_CreateVariableProfile('SMAPX.Text', 3);
         }
+        self::ensureKwhProfile();
 
         $usePresArray = false;
         if (function_exists('IPS_GetKernelVersion')) {
@@ -517,6 +521,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         try {
             $configSnapshot = $this->takeSourceVariableConfigurationSnapshot();
             $this->ensureConfigurationDefaults();
+            $this->migrateDisplayRefreshInterval();
             $creating = $this->getInstanceStatus() === self::IS_CREATING;
             $invokeParent = $this->shouldInvokeParentApplyChanges();
             if ($invokeParent) {
@@ -1305,6 +1310,48 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->SetValue('DateFormat', $format);
             $this->SendDebug('Anzeige', 'DateFormat übernommen: ' . $format, 0);
         }
+        $dayOptions = [
+            'ShowHouseTotal' => ['Hausverbrauch heute anzeigen', 15],
+            'ShowGridTotal' => ['Netzbezug heute anzeigen', 16],
+        ];
+        foreach ($dayOptions as $ident => [$name, $position]) {
+            $this->RegisterVariableBoolean($ident, $name, $switchPres, $position);
+            $this->EnableAction($ident);
+        }
+        self::ensureKwhProfile();
+        $kwhPres = $usePresArray ? ['PROFILE' => 'SMAPX.kWh'] : 'SMAPX.kWh';
+        $this->RegisterVariableFloat('HouseDayKwh', 'Hausverbrauch heute', $kwhPres, 17);
+        $this->RegisterVariableFloat('GridDayKwh', 'Netzbezug heute', $kwhPres, 18);
+    }
+
+    private static function ensureKwhProfile(): void
+    {
+        if (!function_exists('IPS_VariableProfileExists') || IPS_VariableProfileExists('SMAPX.kWh')) {
+            return;
+        }
+        IPS_CreateVariableProfile('SMAPX.kWh', 2);
+        IPS_SetVariableProfileText('SMAPX.kWh', '', ' kWh');
+        IPS_SetVariableProfileDigits('SMAPX.kWh', 1);
+    }
+
+    /** Einmalig: der alte Standard 60 Minuten wird 30. Ein später selbst gesetzter Wert bleibt. */
+    private function migrateDisplayRefreshInterval(): void
+    {
+        if ($this->GetBuffer('DisplayRefreshMigrated') === '1') {
+            return;
+        }
+        $this->SetBuffer('DisplayRefreshMigrated', '1');
+        try {
+            $minutes = $this->ReadPropertyInteger('PixooDisplayRefreshMinutes');
+        } catch (\Throwable) {
+            return;
+        }
+        if ($minutes !== 60 || !function_exists('IPS_SetProperty')) {
+            return;
+        }
+        IPS_SetProperty($this->InstanceID, 'PixooDisplayRefreshMinutes', self::DISPLAY_REFRESH_DEFAULT_MINUTES);
+        parent::ApplyChanges();
+        $this->SendDebug('Konfiguration', 'Neuaufbau von 60 auf 30 Minuten gesetzt.', 0);
     }
 
     private function moduleVariableMissing(string $ident): bool
@@ -1432,6 +1479,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'ShowTemperatureButton' => ['ShowTemperature', 'Temperatur'],
             'ShowClockButton' => ['ShowClock', 'Uhrzeit'],
             'ShowDateButton' => ['ShowDate', 'Datum'],
+            'ShowHouseTotalButton' => ['ShowHouseTotal', 'Hausverbrauch heute'],
+            'ShowGridTotalButton' => ['ShowGridTotal', 'Netzbezug heute'],
         ];
     }
 
@@ -1450,7 +1499,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** Formular-Knopf schaltet den Schalter um und schickt das Bild sofort neu. */
     public function ToggleDisplayOptionFromForm(string $ident): void
     {
-        if (!in_array($ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate'], true)) {
+        if (!in_array($ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal'], true)) {
             return;
         }
         $this->setDisplayOption($ident, !$this->displayOption($ident));
@@ -1501,7 +1550,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->setFlowAnimation((bool) $Value);
             return;
         }
-        if (in_array($Ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate'], true)) {
+        if (in_array($Ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal'], true)) {
             $this->setDisplayOption($Ident, (bool) $Value);
             return;
         }
@@ -2189,6 +2238,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $this->SetValue('Consumption', $consumption);
         $this->SetValue('Generation', $generation);
         $this->SetValue('Net', $netW);
+        $this->accumulateDayEnergy($consumption, $netW);
 
         $batteryPercent = null;
         $socId = $this->readConfiguredPropertyInteger('BatterySocVar');
@@ -2210,6 +2260,70 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'batteryPercent' => $batteryPercent,
             'batteryPower' => $batteryPower,
         ];
+    }
+
+    /**
+     * Tageszähler aus der Leistung seit dem letzten Lauf.
+     * Mitternacht setzt beide auf 0. Eine Lücke über 120 Sekunden wird nicht aufgefüllt.
+     */
+    private function accumulateDayEnergy(float $consumptionW, float $netW): void
+    {
+        $now = time();
+        $lastRaw = $this->GetBuffer('DayEnergyAt');
+        $last = is_numeric($lastRaw) ? (int) $lastRaw : 0;
+        $this->SetBuffer('DayEnergyAt', (string) $now);
+        $house = $this->readDayKwh('HouseDayKwh');
+        $grid = $this->readDayKwh('GridDayKwh');
+        [$house, $grid] = self::nextDayEnergy($house, $grid, $consumptionW, $netW, $last, $now);
+        $this->SetValue('HouseDayKwh', $house);
+        $this->SetValue('GridDayKwh', $grid);
+    }
+
+    /**
+     * @return array{0: float, 1: float}
+     */
+    private static function nextDayEnergy(
+        float $house,
+        float $grid,
+        float $consumptionW,
+        float $netW,
+        int $last,
+        int $now
+    ): array {
+        if ($last <= 0 || $last > $now) {
+            return [$house, $grid];
+        }
+        if (date('Y-m-d', $last) !== date('Y-m-d', $now)) {
+            $house = 0.0;
+            $grid = 0.0;
+        }
+        $dt = $now - $last;
+        if ($dt > self::DAY_ENERGY_GAP_MAX_SEC) {
+            return [$house, $grid];
+        }
+        $house += max(0.0, $consumptionW) * $dt / 3600000.0;
+        if ($netW > 0.0) {
+            $grid += $netW * $dt / 3600000.0;
+        }
+
+        return [$house, $grid];
+    }
+
+    private function readDayKwh(string $ident): float
+    {
+        $value = $this->readModuleFloat($ident);
+
+        return $value === null ? 0.0 : max(0.0, $value);
+    }
+
+    /** Anzeigetext des Tageszählers, eine Nachkommastelle. Leer, wenn der Schalter aus ist. */
+    private function dayKwhText(string $switchIdent, string $valueIdent): string
+    {
+        if (!$this->displayOption($switchIdent)) {
+            return '';
+        }
+
+        return $this->formatFlowKwhParts($this->readDayKwh($valueIdent))[0];
     }
 
     /**
@@ -2442,6 +2556,10 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->SetBuffer('PixooInited', '0');
             $this->SetBuffer('PixooHeavyPausedUntil', '');
             $this->SetBuffer('PixooLightPausedUntil', '');
+            $pixooIp = trim($this->ReadPropertyString('PixooIp'));
+            if ($pixooIp !== '') {
+                $this->resetPixooDrawPipeline($pixooIp);
+            }
             $this->syncPixooDisplay($values, false, true, true);
             return $this->GetBuffer('PixooInited') === '1';
         } catch (\Throwable $e) {
@@ -3221,6 +3339,32 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     }
 
     /**
+     * Custom verlassen und die Bildnummer löschen, damit der Zeichner im Pixoo neu anfängt.
+     * Der folgende Frame öffnet Custom wieder.
+     */
+    private function resetPixooDrawPipeline(string $ip): void
+    {
+        if (!$this->requireCurlExtension('Pixoo')) {
+            return;
+        }
+        try {
+            $this->pixooPostCommand($ip, [
+                'Command' => 'Channel/SetIndex',
+                'SelectIndex' => 0,
+            ]);
+        } catch (\Throwable $e) {
+            $this->SendDebug('Pixoo', 'Kanal 0 vor Neuaufbau: ' . $e->getMessage(), 0);
+        }
+        try {
+            $this->pixooPostCommand($ip, ['Command' => 'Draw/ResetHttpGifId']);
+        } catch (\Throwable $e) {
+            $this->SendDebug('Pixoo', 'ResetHttpGifId vor Neuaufbau: ' . $e->getMessage(), 0);
+        }
+        $this->SetBuffer('PixooChannelIndex', '0');
+        $this->SetBuffer('PixooGifReady', '0');
+    }
+
+    /**
      * Zuerst Custom öffnen, dort Bild und Texte schreiben.
      * Ein SetIndex nach dem GIF lädt die Testkarte und verwirft das gerade gesendete Bild.
      *
@@ -3782,6 +3926,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'clock' => $this->displayOption('ShowClock') ? $this->safePhpDateFormat(self::SMARD_TIME_PHP_FORMAT) : '',
             'temp' => $this->readPixooTemperatureText(),
             'date' => $this->readPixooDateText(),
+            'houseDay' => $this->dayKwhText('ShowHouseTotal', 'HouseDayKwh'),
+            'gridDay' => $this->dayKwhText('ShowGridTotal', 'GridDayKwh'),
         ];
         if ($this->readConfiguredPropertyBoolean('PixooShowSmardPrice')) {
             $shown['smard'] = $this->getSmardEurPerMwhForDisplay();
@@ -3821,6 +3967,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'clock' => isset($decoded['clock']) ? (string) $decoded['clock'] : '',
             'temp' => isset($decoded['temp']) ? (string) $decoded['temp'] : '',
             'date' => isset($decoded['date']) ? (string) $decoded['date'] : '',
+            'houseDay' => isset($decoded['houseDay']) ? (string) $decoded['houseDay'] : '',
+            'gridDay' => isset($decoded['gridDay']) ? (string) $decoded['gridDay'] : '',
         ];
     }
 
@@ -3862,6 +4010,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             (string) ($values['clock'] ?? ''),
             (string) ($values['temp'] ?? ''),
             (string) ($values['date'] ?? ''),
+            (string) ($values['houseDay'] ?? ''),
+            (string) ($values['gridDay'] ?? ''),
         ];
         if ($this->readConfiguredPropertyBoolean('PixooShowSmardPrice')) {
             $smard = array_key_exists('smard', $values) ? $values['smard'] : $this->getSmardEurPerMwhForDisplay();
@@ -3905,9 +4055,6 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     {
         if ($frameKey === $this->GetBuffer('PixooFrameKey')) {
             return false;
-        }
-        if ($this->getPixooFlowKey($values) !== $this->GetBuffer('PixooFlowKey')) {
-            return true;
         }
         if ($this->GetBuffer('PixooShownFresh') === '1') {
             return true;
@@ -4166,9 +4313,15 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         [$netNum, $netUnit] = $this->formatFlowWattParts($values['net']);
         $netY = 34;
         $this->flowValueUnit($px, $netNum, $netUnit, 1, $netY, 'l', $this->hexToRgb($this->NetGridColorHex($values['net'])));
+        $gridDay = (string) ($values['gridDay'] ?? '');
+        if ($gridDay !== '') {
+            [$gridNum, $gridUnit] = $this->formatFlowKwhPartsFromText($gridDay);
+            $this->flowValueUnit($px, $gridNum, $gridUnit, 1, $netY + 6, 'l', $label);
+        }
         if ($this->readConfiguredPropertyBoolean('PixooShowSmardPrice')) {
             $eurMwh = array_key_exists('smard', $values) ? $values['smard'] : $this->getSmardEurPerMwhForDisplay();
-            $this->paintSmardPrice($px, 1, $netY + 7, 'l', is_float($eurMwh) || is_int($eurMwh) ? (float) $eurMwh : null);
+            $priceY = $gridDay !== '' ? $netY + 12 : $netY + 7;
+            $this->paintSmardPrice($px, 1, $priceY, 'l', is_float($eurMwh) || is_int($eurMwh) ? (float) $eurMwh : null);
         }
         $batteryPower = $values['batteryPower'];
         if ($batteryPower === null) {
@@ -4189,7 +4342,12 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->flowValueUnit($px, sprintf('%.0f', $values['batteryPercent']), '%', 62, 41, 'r', 0xffffff);
         }
         [$useNum, $useUnit] = $this->formatFlowWattParts($values['consumption']);
-        $this->flowValueUnit($px, $useNum, $useUnit, $hubX, 58, 'c', 0xffffff);
+        $houseDay = (string) ($values['houseDay'] ?? '');
+        if ($houseDay === '') {
+            $this->flowValueUnit($px, $useNum, $useUnit, $hubX, 58, 'c', 0xffffff);
+        } else {
+            $this->paintHouseDayLine($px, $useNum, $useUnit, $houseDay, 58, $label);
+        }
 
         $dateText = (string) ($values['date'] ?? '');
         $timeText = (string) ($values['clock'] ?? '');
@@ -4556,6 +4714,37 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     }
 
     /**
+     * Tageszähler, immer eine Nachkommastelle und kWh.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function formatFlowKwhParts(float $kwh): array
+    {
+        return [str_replace('.', ',', sprintf('%.1f', abs($kwh))), 'kWh'];
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function formatFlowKwhPartsFromText(string $number): array
+    {
+        return [$number, 'kWh'];
+    }
+
+    /**
+     * Von rechts: ein Pixel Rand, graue kWh, 2 Pixel, weiße Watt.
+     *
+     * @param list<int> $px
+     */
+    private function paintHouseDayLine(array &$px, string $wattNum, string $wattUnit, string $kwhNum, int $y, int $kwhRgb): void
+    {
+        $right = 62;
+        $this->flowValueUnit($px, $kwhNum, 'kWh', $right, $y, 'r', $kwhRgb);
+        $kwhWidth = $this->flowTextWidth($kwhNum) + 2 + $this->flowTextWidth('kWh');
+        $this->flowValueUnit($px, $wattNum, $wattUnit, $right - $kwhWidth - 2, $y, 'r', 0xffffff);
+    }
+
+    /**
      * 5 Pixel hohe Schrift mit 1 Pixel Strichbreite, eine Zeile pro String.
      *
      * @return array<string, list<string>>
@@ -4575,6 +4764,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             '9' => ['###', '#.#', '###', '..#', '###'],
             'W' => ['#...#', '#...#', '#.#.#', '#.#.#', '.#.#.'],
             'k' => ['#..', '#.#', '##.', '#.#', '#.#'],
+            'h' => ['#..', '##.', '#.#', '#.#', '#.#'],
             '%' => ['##...', '##.#.', '..#..', '.#.##', '...##'],
             '€' => ['.###', '#...', '###.', '#...', '.###'],
             '-' => ['...', '...', '###', '...', '...'],
