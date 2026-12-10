@@ -82,7 +82,12 @@ final class HomeDisplayPanelSchema
     ];
 
     /** system: Diagnosekachel, die das Panel selbst mit Firmware, WLAN, Laufzeit und Datenalter füllt. */
-    public const KINDS = ['value', 'display', 'chart', 'energyflow', 'nav', 'label', 'image', 'camera', 'separator', 'scene', 'weather', 'presence', 'multi', 'contacts', 'gauge', 'countdown', 'appointment', 'schedule'];
+    public const KINDS = ['value', 'display', 'chart', 'energyflow', 'nav', 'label', 'image', 'camera', 'separator', 'scene', 'weather', 'presence', 'multi', 'contacts', 'gauge', 'countdown', 'appointment', 'schedule', 'shutter'];
+
+    /** Stufen der Rollladen-Kachel: Öffnungsgrad in Prozent, -1 hält an. */
+    public const SHUTTER_STEPS = [100, 75, 50, 25, 0];
+
+    public const SHUTTER_STOP = -1;
 
     public const FONT_PX = [16, 20, 24, 28, 32, 36, 40, 48];
 
@@ -513,6 +518,17 @@ final class HomeDisplayPanelSchema
                     if (!empty($tile['textUnderline'])) {
                         $public['textUnderline'] = true;
                     }
+                }
+                if ($kind === 'shutter') {
+                    $actionId = trim((string) ($tile['actionId'] ?? ''));
+                    if ($actionId !== '') {
+                        $public['actionId'] = $actionId;
+                        $public['confirm'] = (bool) ($tile['confirm'] ?? false);
+                        self::publishTilePin($public, $tile);
+                    }
+                    $info = self::shutterInfo((int) ($tile['variableId'] ?? 0));
+                    $public['stepMs'] = (int) ($info['stepMs'] ?? 0);
+                    $public['canStop'] = self::shutterMotionId((int) ($tile['variableId'] ?? 0)) > 0;
                 }
                 if ($kind === 'weather') {
                     $public['unit'] = (string) ($tile['unit'] ?? '°C');
@@ -1415,6 +1431,22 @@ final class HomeDisplayPanelSchema
             }
             return;
         }
+        if ($kind === 'shutter') {
+            if ((int) ($tile['rowSpan'] ?? 1) < 2) {
+                self::failTile($page, $tile, 'braucht mindestens zwei Kachelzeilen.');
+            }
+            $actionId = trim((string) ($tile['actionId'] ?? ''));
+            if ($actionId !== '' && !preg_match('/^[A-Za-z0-9_-]{1,40}$/', $actionId)) {
+                throw new InvalidArgumentException('Ungültige actionId.');
+            }
+            if ($publish) {
+                if ($actionId === '') {
+                    self::failTile($page, $tile, 'Rollladen ohne freigegebene Aktion.');
+                }
+                self::assertSwitchable($page, $tile, (int) ($tile['variableId'] ?? 0), 'Rollladen');
+            }
+            return;
+        }
         if ($kind === 'weather') {
             if ($publish && ((int) ($tile['variableId'] ?? 0) <= 0 || !IPS_VariableExists((int) $tile['variableId']))) {
                 self::failTile($page, $tile, 'braucht eine Temperaturvariable.');
@@ -1673,6 +1705,12 @@ final class HomeDisplayPanelSchema
                 $ids[] = $forecast;
             }
         }
+        if ($kind === 'shutter') {
+            $motion = self::shutterMotionId($primary);
+            if ($motion > 0) {
+                $ids[] = $motion;
+            }
+        }
         if ($kind === 'value' && (string) ($tile['control'] ?? '') === 'setpoint') {
             $setpoint = (int) ($tile['setpointVariableId'] ?? 0);
             if ($setpoint > 0) {
@@ -1701,5 +1739,38 @@ final class HomeDisplayPanelSchema
         }
 
         return $ids;
+    }
+
+    /**
+     * Fahrstatus „Motion<n>“ zur Positionsvariable „Pos<n>“ einer Rolladensteuerung.
+     * 0, wenn die Variable nicht aus diesem Modul stammt.
+     */
+    public static function shutterMotionId(int $positionId): int
+    {
+        if ($positionId <= 0 || !function_exists('IPS_VariableExists') || !IPS_VariableExists($positionId)) {
+            return 0;
+        }
+        $object = IPS_GetObject($positionId);
+        if (preg_match('/^Pos(\d+)$/', (string) ($object['ObjectIdent'] ?? ''), $match) !== 1) {
+            return 0;
+        }
+        $id = @IPS_GetObjectIDByIdent('Motion' . $match[1], (int) $object['ParentID']);
+        return is_int($id) && $id > 0 ? $id : 0;
+    }
+
+    /** @return array<string, mixed> Name, Laufzeit je Stufe und Fahrt aus der Rolladensteuerung, sonst leer. */
+    public static function shutterInfo(int $positionId): array
+    {
+        if (self::shutterMotionId($positionId) <= 0 || !function_exists('RLS_GetShutterInfo')) {
+            return [];
+        }
+        $object = IPS_GetObject($positionId);
+        preg_match('/^Pos(\d+)$/', (string) $object['ObjectIdent'], $match);
+        try {
+            $info = json_decode((string) RLS_GetShutterInfo((int) $object['ParentID'], (int) $match[1]), true);
+        } catch (Throwable $error) {
+            return [];
+        }
+        return is_array($info) ? $info : [];
     }
 }

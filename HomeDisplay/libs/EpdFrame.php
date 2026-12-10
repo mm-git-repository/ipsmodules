@@ -135,6 +135,19 @@ final class HomeDisplayEpdFrame
         } elseif ($kind === 'presence') {
             $main = (string) ($st['text'] ?? '—');
         }
+        if ($kind === 'shutter') {
+            $position = max(0, min(100, (int) ($st['value'] ?? 0)));
+            $top = $y + 14;
+            $bottom = $y + $h - 18;
+            $cover = (int) round(($bottom - $top) * (100 - $position) / 100);
+            imagerectangle($img, $x + 6, $top, $x + $w - 7, $bottom, $black);
+            for ($line = $top; $line < $top + $cover; $line += 4) {
+                imageline($img, $x + 7, $line, $x + $w - 8, $line, $gray);
+            }
+            imagestring($img, 2, $x + 4, $y + $h - 15, self::clip(strtr($main, ['ä' => 'ae']), 24), $black);
+
+            return;
+        }
         $color = (string) ($st['color'] ?? 'neutral');
         if ($color === 'warn' || $color === 'alarm') {
             imagefilledrectangle($img, $x + 1, $y + 1, $x + $w - 2, $y + $h - 2, $black);

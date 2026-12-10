@@ -226,6 +226,15 @@ typedef struct {
     uint32_t schedule_stamp;
     int gauge_min;
     int gauge_max;
+    bool shutter;
+    bool shutter_can_stop;
+    int shutter_pos;           /* Zehntelprozent: 1000 = offen, 0 = zu */
+    int shutter_motion;        /* 0 steht, 1 fährt auf, 2 fährt ab */
+    int shutter_target;        /* Zielstufe in Prozent, -1 unbekannt */
+    int shutter_step_ms;
+    int shutter_pending;
+    int64_t shutter_hold_until;
+    lv_obj_t *shutter_window;
 } tile_view_t;
 
 static void chart_draw_event(lv_event_t *event);
@@ -1522,6 +1531,264 @@ static void send_level(tile_view_t *tile, int value)
     action_callback(tile->tile_id, tile->action_id, value);
 }
 
+/* Rollladen: fünf Stufen von oben (offen) nach unten (zu). Das Bild läuft zwischen zwei Zuständen
+ * mit der Laufzeit je Stufe weiter; der Server korrigiert mit jedem Zustand. */
+#define SHUTTER_TICK_MS 100
+#define SHUTTER_DEFAULT_STEP_MS 2500
+static const int shutter_steps[5] = { 100, 75, 50, 25, 0 };
+static lv_timer_t *shutter_timer;
+
+static void shutter_paint(tile_view_t *view)
+{
+    if (!view) return;
+    if (view->shutter_window && lv_obj_is_valid(view->shutter_window)) lv_obj_invalidate(view->shutter_window);
+    if (!view->label) return;
+    if (view->shutter_motion == 1) {
+        label_set_folded(view->label, "fährt auf");
+    } else if (view->shutter_motion == 2) {
+        label_set_folded(view->label, "fährt ab");
+    } else if (view->value >= 100) {
+        lv_label_set_text(view->label, "Offen");
+    } else if (view->value <= 0) {
+        lv_label_set_text(view->label, "Zu");
+    } else {
+        lv_label_set_text_fmt(view->label, "%d %%", view->value);
+    }
+}
+
+static void shutter_tick(lv_timer_t *timer)
+{
+    bool busy = false;
+    for (int index = 0; index < tile_count; index++) {
+        tile_view_t *view = &tiles[index];
+        if (!view->shutter || !view->shutter_motion || !view->shutter_window) continue;
+        if (!lv_obj_is_valid(view->shutter_window)) continue;
+        busy = true;
+        int step = view->shutter_step_ms > 0 ? view->shutter_step_ms : SHUTTER_DEFAULT_STEP_MS;
+        int delta = 250 * SHUTTER_TICK_MS / step;
+        if (delta < 1) delta = 1;
+        int limit = view->shutter_target >= 0 ? view->shutter_target * 10 : (view->shutter_motion == 1 ? 1000 : 0);
+        int pos = view->shutter_pos;
+        if (view->shutter_motion == 1) {
+            pos += delta;
+            if (pos > limit) pos = limit > view->shutter_pos ? limit : view->shutter_pos;
+        } else {
+            pos -= delta;
+            if (pos < limit) pos = limit < view->shutter_pos ? limit : view->shutter_pos;
+        }
+        if (pos != view->shutter_pos) {
+            view->shutter_pos = pos;
+            lv_obj_invalidate(view->shutter_window);
+        }
+    }
+    if (!busy) lv_timer_pause(timer);
+}
+
+static void shutter_timer_start(void)
+{
+    if (!shutter_timer) {
+        shutter_timer = lv_timer_create(shutter_tick, SHUTTER_TICK_MS, NULL);
+        return;
+    }
+    lv_timer_resume(shutter_timer);
+}
+
+static void shutter_send(tile_view_t *view, int target)
+{
+    if (!view || !view->has_action || !action_callback) return;
+    if (!online) {
+        if (view->label) lv_label_set_text(view->label, "Keine Verbindung");
+        return;
+    }
+    if (target < 0) {
+        view->shutter_motion = 0;
+        view->shutter_target = -1;
+    } else {
+        int diff = target * 10 - view->shutter_pos;
+        view->shutter_target = target;
+        if (diff > 0 || (diff == 0 && target == 100)) view->shutter_motion = 1;
+        else if (diff < 0 || target == 0) view->shutter_motion = 2;
+        else view->shutter_motion = 0;
+    }
+    view->shutter_hold_until = esp_timer_get_time() + 2500000LL;
+    shutter_paint(view);
+    if (view->shutter_motion) shutter_timer_start();
+    action_callback(view->tile_id, view->action_id, target);
+}
+
+static void shutter_apply(tile_view_t *view, cJSON *state)
+{
+    cJSON *value = cJSON_GetObjectItem(state, "value");
+    if (!cJSON_IsNumber(value)) {
+        if (view->label) lv_label_set_text(view->label, "-");
+        return;
+    }
+    int server = (int) value->valuedouble;
+    if (server < 0) server = 0;
+    if (server > 100) server = 100;
+    int motion = json_int(state, "motion", 0);
+    int target = json_int(state, "target", -1);
+    view->value = server;
+    view->have_number = true;
+    /* Eigene Fahrt ist gesendet, der Server meldet sie aber noch nicht. */
+    if (motion == 0 && view->shutter_motion != 0 && esp_timer_get_time() < view->shutter_hold_until) return;
+    if (motion != 0) {
+        int pos = view->shutter_pos;
+        int reported = server * 10;
+        if (motion != view->shutter_motion) {
+            pos = view->shutter_hold_until ? pos : reported;
+            if (target < 0) view->shutter_target = -1;
+        } else if (motion == 1 && reported > pos) {
+            pos = reported;
+        } else if (motion == 2 && reported < pos) {
+            pos = reported;
+        } else if (reported - pos > 150 || pos - reported > 150) {
+            pos = reported;
+        }
+        view->shutter_pos = pos;
+        if (target >= 0) view->shutter_target = target;
+        view->shutter_motion = motion;
+        view->shutter_hold_until = 0;
+        shutter_timer_start();
+    } else {
+        view->shutter_motion = 0;
+        view->shutter_target = -1;
+        view->shutter_hold_until = 0;
+        view->shutter_pos = server * 10;
+    }
+    shutter_paint(view);
+}
+
+static void shutter_event(lv_event_t *event)
+{
+    note_touch();
+    if (locked) return;
+    tile_view_t *view = lv_event_get_user_data(event);
+    if (!view || !view->has_action || !action_callback || !view->shutter_window) return;
+    if (!online) {
+        if (view->label) lv_label_set_text(view->label, "Keine Verbindung");
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    if (now - view->last_tap_at < 400000) return;
+    view->last_tap_at = now;
+    int target = -1;
+    if (!(view->shutter_motion != 0 && view->shutter_can_stop)) {
+        lv_point_t point;
+        lv_indev_get_point(lv_indev_get_act(), &point);
+        lv_area_t area;
+        lv_obj_get_coords(view->shutter_window, &area);
+        int height = lv_area_get_height(&area);
+        if (height < 1) height = 1;
+        int zone = (point.y - area.y1) * 5 / height;
+        if (zone < 0) zone = 0;
+        if (zone > 4) zone = 4;
+        target = shutter_steps[zone];
+    }
+    if (target >= 0 && view->pin == 0 && view->confirm
+        && (strcmp(confirm_tile, view->tile_id) != 0 || now - confirm_at > 4000000 || view->shutter_pending != target)) {
+        snprintf(confirm_tile, sizeof(confirm_tile), "%s", view->tile_id);
+        confirm_at = now;
+        view->shutter_pending = target;
+        if (view->label) lv_label_set_text(view->label, "Nochmal tippen");
+        return;
+    }
+    confirm_tile[0] = '\0';
+    if (target >= 0 && view->pin != 0 && pin_is_locked()) {
+        if (view->label) lv_label_set_text(view->label, "Gesperrt");
+        return;
+    }
+    if (target >= 0 && pin_take(view, PIN_ACT_SEND, target, view->value, false)) return;
+    shutter_send(view, target);
+}
+
+static void shutter_draw_event(lv_event_t *event)
+{
+    tile_view_t *view = lv_event_get_user_data(event);
+    if (!view) return;
+    lv_obj_t *obj = lv_event_get_target(event);
+    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(event);
+    lv_area_t area;
+    lv_obj_get_coords(obj, &area);
+    int height = lv_area_get_height(&area);
+    int box_h = height / 12;
+    if (box_h < 10) box_h = 10;
+
+    lv_draw_rect_dsc_t rect;
+    lv_draw_rect_dsc_init(&rect);
+    rect.bg_opa = LV_OPA_COVER;
+    rect.bg_color = lv_color_hex(color_mono ? 0x000000 : 0x0B1626);
+    rect.border_color = lv_color_hex(color_mono ? 0xFFFFFF : 0x4B6584);
+    rect.border_width = 2;
+    rect.border_opa = LV_OPA_COVER;
+    rect.radius = 6;
+    lv_draw_rect(ctx, &rect, &area);
+
+    lv_area_t glass = { (lv_coord_t) (area.x1 + 8), (lv_coord_t) (area.y1 + 3 + box_h), (lv_coord_t) (area.x2 - 8), (lv_coord_t) (area.y2 - 8) };
+    int glass_h = lv_area_get_height(&glass);
+    lv_draw_rect_dsc_init(&rect);
+    rect.bg_opa = LV_OPA_COVER;
+    rect.bg_color = lv_color_hex(color_mono ? 0x000000 : 0x8FC6FF);
+    lv_draw_rect(ctx, &rect, &glass);
+
+    lv_draw_line_dsc_t line;
+    lv_draw_line_dsc_init(&line);
+    line.color = lv_color_hex(color_mono ? 0xFFFFFF : 0xE7EEF7);
+    line.width = 2;
+    lv_coord_t mid_x = (lv_coord_t) ((glass.x1 + glass.x2) / 2);
+    lv_coord_t mid_y = (lv_coord_t) ((glass.y1 + glass.y2) / 2);
+    lv_point_t top = { mid_x, glass.y1 };
+    lv_point_t bottom = { mid_x, glass.y2 };
+    lv_point_t left = { glass.x1, mid_y };
+    lv_point_t right = { glass.x2, mid_y };
+    lv_draw_line(ctx, &line, &top, &bottom);
+    lv_draw_line(ctx, &line, &left, &right);
+
+    int pos = view->shutter_pos;
+    if (pos < 0) pos = 0;
+    if (pos > 1000) pos = 1000;
+    int cover = glass_h * (1000 - pos) / 1000;
+    if (cover > 0) {
+        lv_area_t curtain = { glass.x1, glass.y1, glass.x2, (lv_coord_t) (glass.y1 + cover - 1) };
+        lv_draw_rect_dsc_init(&rect);
+        rect.bg_opa = LV_OPA_COVER;
+        rect.bg_color = lv_color_hex(color_mono ? 0xFFFFFF : 0x8796A8);
+        lv_draw_rect(ctx, &rect, &curtain);
+        lv_draw_line_dsc_init(&line);
+        line.color = lv_color_hex(color_mono ? 0x000000 : 0x2B3A4E);
+        line.width = 1;
+        for (int y = curtain.y2 - 8; y > curtain.y1; y -= 8) {
+            lv_point_t from = { (lv_coord_t) (glass.x1 + 2), (lv_coord_t) y };
+            lv_point_t to = { (lv_coord_t) (glass.x2 - 2), (lv_coord_t) y };
+            lv_draw_line(ctx, &line, &from, &to);
+        }
+    }
+    lv_area_t bar = { (lv_coord_t) (area.x1 + 5), (lv_coord_t) (glass.y1 + cover - 3), (lv_coord_t) (area.x2 - 5), (lv_coord_t) (glass.y1 + cover + 2) };
+    lv_draw_rect_dsc_init(&rect);
+    rect.bg_opa = LV_OPA_COVER;
+    rect.bg_color = lv_color_hex(color_mono ? 0xFFFFFF : 0x5D6B7D);
+    rect.radius = 1;
+    lv_draw_rect(ctx, &rect, &bar);
+
+    lv_area_t box = { (lv_coord_t) (area.x1 + 3), (lv_coord_t) (area.y1 + 3), (lv_coord_t) (area.x2 - 3), (lv_coord_t) (area.y1 + 2 + box_h) };
+    lv_draw_rect_dsc_init(&rect);
+    rect.bg_opa = LV_OPA_COVER;
+    rect.bg_color = lv_color_hex(color_mono ? 0x333333 : 0x26374D);
+    rect.radius = 2;
+    lv_draw_rect(ctx, &rect, &box);
+
+    /* Stufenmarken am Rahmen: 75 %, 50 %, 25 % */
+    lv_draw_line_dsc_init(&line);
+    line.color = lv_color_hex(color_mono ? 0xFFFFFF : 0x9FB0C6);
+    line.width = 2;
+    for (int mark = 1; mark <= 3; mark++) {
+        lv_coord_t y = (lv_coord_t) (glass.y1 + glass_h * mark / 4);
+        lv_point_t from = { area.x1, y };
+        lv_point_t to = { (lv_coord_t) (area.x1 + 5), y };
+        lv_draw_line(ctx, &line, &from, &to);
+    }
+}
+
 static void paint_switch_value(tile_view_t *tile, int value)
 {
     if (!tile) return;
@@ -1596,6 +1863,10 @@ static void pin_accept(void)
     if (kind == PIN_ACT_DIM) {
         snprintf(pin_open_for, sizeof(pin_open_for), "%s", tile->tile_id);
         open_dim_popup(tile);
+        return;
+    }
+    if (tile->shutter) {
+        shutter_send(tile, value);
         return;
     }
     send_level(tile, value);
@@ -3728,6 +3999,56 @@ static void show_page(int index)
                 lv_label_set_long_mode(view->rows[row_index], LV_LABEL_LONG_DOT);
                 y += 28;
             }
+            tile_count++;
+            continue;
+        }
+
+        if (strcmp(kind, "shutter") == 0) {
+            view->shutter = true;
+            view->has_action = action_id && action_id[0];
+            if (view->has_action) snprintf(view->action_id, sizeof(view->action_id), "%s", action_id);
+            view->shutter_step_ms = json_int(tile, "stepMs", 0);
+            view->shutter_can_stop = cJSON_IsTrue(cJSON_GetObjectItem(tile, "canStop"));
+            view->shutter_pos = 500;
+            view->value = 50;
+            view->shutter_target = -1;
+            view->shutter_pending = -1;
+            int top = 0;
+            if (show_title && view->title[0]) {
+                const lv_font_t *title_font = font_for(view->title_px, view->title_bold, view->title_italic);
+                view->title_label = lv_label_create(view->card);
+                label_set_folded(view->title_label, view->title);
+                lv_obj_set_style_text_font(view->title_label, title_font, 0);
+                lv_obj_set_style_text_color(view->title_label, lv_color_hex(title_ink(view)), 0);
+                lv_obj_set_width(view->title_label, card_w - 20);
+                lv_label_set_long_mode(view->title_label, LV_LABEL_LONG_DOT);
+                lv_obj_align(view->title_label, LV_ALIGN_TOP_LEFT, 0, 0);
+                lv_obj_clear_flag(view->title_label, LV_OBJ_FLAG_CLICKABLE);
+                top = lv_font_get_line_height(title_font) + 4;
+            }
+            const lv_font_t *state_font = font_for(20, false, false);
+            view->label = lv_label_create(view->card);
+            lv_label_set_text(view->label, "-");
+            lv_obj_set_style_text_font(view->label, state_font, 0);
+            lv_obj_set_style_text_color(view->label, lv_color_hex(view->own_text ? view->text_color : text_fg()), 0);
+            lv_obj_align(view->label, LV_ALIGN_BOTTOM_MID, 0, 0);
+            lv_obj_clear_flag(view->label, LV_OBJ_FLAG_CLICKABLE);
+            int bottom = lv_font_get_line_height(state_font) + 4;
+            int win_h = card_h - 20 - top - bottom;
+            if (win_h < 40) win_h = 40;
+            int win_w = card_w - 20;
+            if (win_w > win_h * 3 / 4) win_w = win_h * 3 / 4;
+            if (win_w < 30) win_w = 30;
+            view->shutter_window = lv_obj_create(view->card);
+            style_flat(view->shutter_window);
+            lv_obj_set_style_bg_opa(view->shutter_window, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_pad_all(view->shutter_window, 0, 0);
+            lv_obj_set_style_radius(view->shutter_window, 0, 0);
+            lv_obj_set_size(view->shutter_window, win_w, win_h);
+            lv_obj_align(view->shutter_window, LV_ALIGN_TOP_MID, 0, top);
+            lv_obj_add_flag(view->shutter_window, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(view->shutter_window, shutter_draw_event, LV_EVENT_DRAW_MAIN, view);
+            lv_obj_add_event_cb(view->shutter_window, shutter_event, LV_EVENT_CLICKED, view);
             tile_count++;
             continue;
         }
@@ -5951,6 +6272,10 @@ static void apply_state_body(cJSON *root)
             if (strcmp(tiles[index].tile_id, tile_id) != 0) continue;
             if (tiles[index].schedule) {
                 paint_schedule(&tiles[index], cJSON_GetObjectItem(tile, "schedule"));
+                continue;
+            }
+            if (tiles[index].shutter) {
+                shutter_apply(&tiles[index], tile);
                 continue;
             }
             if (tiles[index].chart_line) paint_chart(&tiles[index], tile);

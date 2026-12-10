@@ -65,10 +65,10 @@ function migrateLayoutKinds(layout) {
   }
 }
 
-const KIND_NAMES = { value: "Wert", display: "Wert", chart: "Diagramm", energyflow: "Energiefluss", nav: "Seitenwechsler", label: "Text", image: "Bild", camera: "Kamera", separator: "Trennlinie", scene: "Szene", weather: "Wetter", presence: "Anwesenheit", multi: "Mehrwert", contacts: "Kontakte", gauge: "Bogen", countdown: "Countdown", appointment: "Termin", schedule: "Zeitplan" };
+const KIND_NAMES = { value: "Wert", display: "Wert", chart: "Diagramm", energyflow: "Energiefluss", nav: "Seitenwechsler", label: "Text", image: "Bild", camera: "Kamera", separator: "Trennlinie", scene: "Szene", weather: "Wetter", presence: "Anwesenheit", multi: "Mehrwert", contacts: "Kontakte", gauge: "Bogen", countdown: "Countdown", appointment: "Termin", schedule: "Zeitplan", shutter: "Rollladen" };
 const FONT_PX = [16, 20, 24, 28, 32, 36, 40, 48];
 const NAMED_PX = { small: 20, normal: 28, large: 36, xlarge: 48 };
-const TITLE_FONT_KINDS = ["value", "display", "chart", "scene", "weather", "presence", "camera", "nav", "multi", "contacts", "gauge", "countdown", "appointment", "schedule"];
+const TITLE_FONT_KINDS = ["value", "display", "chart", "scene", "weather", "presence", "camera", "nav", "multi", "contacts", "gauge", "countdown", "appointment", "schedule", "shutter"];
 const BODY_FONT_KINDS = ["value", "display", "chart", "scene", "weather", "presence", "label", "multi", "contacts", "gauge", "countdown", "appointment"];
 const AGE_KINDS = ["value", "display", "weather", "gauge"];
 
@@ -2101,7 +2101,13 @@ function gridCellFromPointer(grid, clientX, clientY) {
   return { col, row };
 }
 
+/* Rollladen steht hochkant: mindestens zwei Kachelzeilen. */
+function minRowSpan(tile) {
+  return tile && tile.kind === "shutter" ? Math.min(2, currentGrid().rows) : 1;
+}
+
 function applyTileSpan(tile, col, row, colSpan, rowSpan) {
+  if (rowSpan < minRowSpan(tile)) return false;
   if (!fits(tile, col, row, colSpan, rowSpan, tile.tileId)) return false;
   tile.col = col;
   tile.row = row;
@@ -2142,7 +2148,10 @@ function bindResizeHandles(element, tile) {
           rowSpan = side;
         }
         colSpan = Math.max(1, colSpan);
-        rowSpan = Math.max(1, rowSpan);
+        if (rowSpan < minRowSpan(tile)) {
+          rowSpan = minRowSpan(tile);
+          if (mode === "n") row = tile.row + (tile.rowSpan || 1) - rowSpan;
+        }
         if (!fits(tile, col, row, colSpan, rowSpan, tile.tileId)) return;
         preview.style.gridColumn = `${col + 1} / span ${colSpan}`;
         preview.style.gridRow = `${row + 1} / span ${rowSpan}`;
@@ -2160,7 +2169,10 @@ function bindResizeHandles(element, tile) {
           rowSpan = side;
         }
         colSpan = Math.max(1, colSpan);
-        rowSpan = Math.max(1, rowSpan);
+        if (rowSpan < minRowSpan(tile)) {
+          rowSpan = minRowSpan(tile);
+          if (mode === "n") row = tile.row + (tile.rowSpan || 1) - rowSpan;
+        }
         if (applyTileSpan(tile, col, row, colSpan, rowSpan)) {
           markDirty();
           renderGrid();
@@ -2172,6 +2184,61 @@ function bindResizeHandles(element, tile) {
     });
     element.appendChild(handle);
   }
+}
+
+/* Rollladen: zuerst die Positionen der Rolladensteuerung, danach andere schaltbare Positionsvariablen. */
+function shutterVariables() {
+  const items = (state.variables || []).filter((item) => item.profile === "RLS.Position" || (item.action && item.actionKind === "position"));
+  return items.sort((left, right) => Number(right.profile === "RLS.Position") - Number(left.profile === "RLS.Position"));
+}
+
+function shutterStepLabel(position) {
+  if (position >= 100) return "Offen";
+  if (position <= 0) return "Zu";
+  return `${position} %`;
+}
+
+function fillShutterSelect(tile) {
+  const select = $("p-shutter-variable");
+  if (!select) return;
+  const items = shutterVariables();
+  const own = items.filter((item) => item.profile === "RLS.Position");
+  const other = items.filter((item) => item.profile !== "RLS.Position");
+  const option = (item) => `<option value="${item.id}">${escapeHtml(`${item.path ? item.path + " / " : ""}${item.name}`)}</option>`;
+  select.innerHTML = `<option value="0">Rollladen wählen</option>`
+    + (own.length ? `<optgroup label="Rolladensteuerung">${own.map(option).join("")}</optgroup>` : "")
+    + (other.length ? `<optgroup label="Andere Positionsvariablen">${other.map(option).join("")}</optgroup>` : "");
+  select.value = String(tile.variableId || 0);
+  if (select.value !== String(tile.variableId || 0)) select.value = "0";
+  const info = $("p-shutter-info");
+  if (info) {
+    const picked = variableById(tile.variableId);
+    if (!own.length && !other.length) info.textContent = "Noch keine Rollläden: in IP-Symcon je Raum eine Instanz „Rolladensteuerung“ anlegen.";
+    else if (picked && picked.shutter) info.textContent = `Laufzeit je Stufe: ${picked.shutter.stepLabel}${picked.shutter.automatic ? ", mit Automatik" : ""}`;
+    else if (picked) info.textContent = "Keine Rolladensteuerung: die Kachel schreibt die Stufe direkt, Anhalten gibt es nicht.";
+    else info.textContent = "";
+  }
+}
+
+function shutterPreviewHtml(tile, live, mode) {
+  const position = live && live.value != null ? Math.max(0, Math.min(100, Number(live.value))) : 50;
+  const motion = live ? Number(live.motion || 0) : 0;
+  const text = live && live.text ? live.text : (tile.variableId ? shutterStepLabel(position) : "Rollladen wählen");
+  const cover = (136 * (100 - position)) / 100;
+  let slats = "";
+  for (let y = 16 + cover - 6; y > 16; y -= 6) slats += `<line x1="10" x2="90" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>`;
+  const head = tile.showTitle === false ? "" : `<div class="value-badge-title"${titleCss(tile)}>${escapeHtml(tile.title || "Rollladen")}</div>`;
+  return `${editorKicker(mode, "Rollladen")}<div class="shutter-tile">${head}
+    <svg class="shutter-window" viewBox="0 0 100 160" preserveAspectRatio="xMidYMid meet">
+      <rect class="frame" x="2" y="2" width="96" height="156" rx="4"/>
+      <rect class="glass" x="8" y="16" width="84" height="136"/>
+      <line class="mullion" x1="50" x2="50" y1="16" y2="152"/><line class="mullion" x1="8" x2="92" y1="84" y2="84"/>
+      <rect class="curtain" x="8" y="16" width="84" height="${cover.toFixed(1)}"/>
+      <g class="slats">${slats}</g>
+      <rect class="bar" x="6" y="${(16 + cover - 3).toFixed(1)}" width="88" height="4" rx="1"/>
+      <rect class="box" x="4" y="4" width="92" height="12" rx="2"/>
+    </svg>
+    <div class="shutter-state${motion ? " moving" : ""}">${escapeHtml(text)}</div></div>`;
 }
 
 function buildTileElement(tile, context) {
@@ -2352,6 +2419,9 @@ function buildTileElement(tile, context) {
       : "";
     const kicker = steps.length ? `Szene · ${steps.length} Lampen` : "Szene";
     element.innerHTML = panelSwitchHtml(tile, label, on, iconId, showIcon);
+  } else if (tile.kind === "shutter") {
+    element.classList.add("shutter");
+    element.innerHTML = shutterPreviewHtml(tile, live, mode);
   } else if (tile.kind === "weather") {
     element.classList.add("oh-style", "weather");
     const label = tile.title || "Wetter";
@@ -2754,8 +2824,9 @@ function seatNewTile(tile, col, row) {
     return false;
   };
   if (accept(colSpan, rowSpan)) return true;
-  while (colSpan > 1 || rowSpan > 1) {
-    if (colSpan >= rowSpan && colSpan > 1) colSpan -= 1;
+  const minRows = minRowSpan(tile);
+  while (colSpan > 1 || rowSpan > minRows) {
+    if (colSpan > 1 && (colSpan >= rowSpan || rowSpan <= minRows)) colSpan -= 1;
     else rowSpan -= 1;
     if (accept(colSpan, rowSpan)) return true;
   }
@@ -2822,6 +2893,17 @@ function addTile(kind, col, row, variable, control) {
     if (variable && variable.action) {
       assignVariable(tile, variable, true);
     }
+  } else if (kind === "shutter") {
+    tile.rowSpan = Math.min(2, currentGrid().rows);
+    tile.variableId = 0;
+    tile.confirm = false;
+    const picked = variable && shutterVariables().some((item) => Number(item.id) === Number(variable.id)) ? variable : null;
+    if (picked) {
+      tile.variableId = Number(picked.id);
+      tile.title = picked.name;
+      tile.actionId = `a-${tile.tileId}`;
+    }
+    tile.title = tile.title || "Rollladen";
   } else if (kind === "weather") {
     tile.icon = "sun";
     tile.unit = "°C";
@@ -2948,6 +3030,21 @@ function assignMediaVariable(tile, item, silent) {
 
 function assignVariable(tile, variable, silent) {
   if (!variable) return;
+  if (tile.kind === "shutter") {
+    if (!shutterVariables().some((item) => Number(item.id) === Number(variable.id))) {
+      setStatus("Rollladen: eine Position der Rolladensteuerung oder eine schaltbare Positionsvariable wählen.");
+      return;
+    }
+    tile.variableId = Number(variable.id);
+    tile.actionId = tile.actionId || `a-${tile.tileId}`;
+    if (!tile.title || tile.title === "Rollladen") tile.title = variable.name;
+    if (!silent) {
+      markDirty();
+      renderGrid();
+      renderProperties();
+    }
+    return;
+  }
   tile.variableId = variable.id;
   delete tile.mediaObjectId;
   if (tile.kind === "display") {
@@ -3656,6 +3753,11 @@ function renderProperties() {
     if ($("p-scene-pin")) $("p-scene-pin").value = tile.pin === 1 || tile.pin === 2 ? String(tile.pin) : "";
     renderSceneSteps(tile);
   }
+  if (tile.kind === "shutter") {
+    fillShutterSelect(tile);
+    if ($("p-shutter-confirm")) $("p-shutter-confirm").checked = Boolean(tile.confirm);
+    if ($("p-scene-pin")) $("p-scene-pin").value = tile.pin === 1 || tile.pin === 2 ? String(tile.pin) : "";
+  }
   const ownOnWrap = $("p-own-on-wrap");
   if (ownOnWrap) {
     const ownOnVisible = tile.kind === "scene" || (tile.kind === "value" && tileInteractionMode(tile) === "combo");
@@ -4049,6 +4151,26 @@ function applyProperties() {
     if ($("p-scene-show-state-text")?.checked) tile.showStateText = true;
     else delete tile.showStateText;
   }
+  if (tile.kind === "shutter") {
+    const previous = Number(tile.variableId || 0);
+    tile.variableId = Number($("p-shutter-variable")?.value || 0);
+    const picked = variableById(tile.variableId);
+    if (picked && tile.variableId !== previous && (!tile.title || tile.title === "Rollladen" || tile.title === variableById(previous)?.name)) {
+      tile.title = picked.name;
+    }
+    delete tile.actionKind;
+    if (tile.variableId) {
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(tile.actionId || "")) tile.actionId = `a-${tile.tileId}`;
+      tile.confirm = Boolean($("p-shutter-confirm")?.checked);
+      const shutterPin = Number($("p-scene-pin")?.value || 0);
+      if (shutterPin === 1 || shutterPin === 2) tile.pin = shutterPin;
+      else delete tile.pin;
+    } else {
+      delete tile.actionId;
+      tile.confirm = false;
+      delete tile.pin;
+    }
+  }
   if (tile.kind === "weather") {
     tile.icon = ($("p-title-icon") && $("p-title-icon").value) || ($("p-weather-icon") ? $("p-weather-icon").value : "") || "sun";
     tile.unit = $("p-weather-unit") ? $("p-weather-unit").value : (tile.unit || "°C");
@@ -4139,7 +4261,7 @@ if ($("p-chart-y-mode")) {
     applyProperties();
   });
 }
-for (const id of ["p-title", "p-show-title", "p-title-icon", "p-title-align", "p-bg-color", "p-bg-transparent", "p-own-on", "p-on-color", "p-group", "p-snap", "p-col", "p-row", "p-icon", "p-value-icon", "p-prefix", "p-iconon", "p-iconoff", "p-icon-colors", "p-icon-off-color", "p-icon-on-color", "p-show-icon", "p-show-state-text", "p-unit", "p-decimals", "p-action", "p-value-on", "p-value-off", "p-confirm", "p-pin", "p-actionkind", "p-target", "p-text", "p-label-style", "p-label-size", "p-label-bold", "p-label-italic", "p-label-underline", "p-sep-orient", "p-sep-thickness", "p-sep-color", "p-scene-actionid", "p-scene-show-icon", "p-scene-iconon", "p-scene-iconoff", "p-scene-icon-colors", "p-scene-icon-off-color", "p-scene-icon-on-color", "p-scene-show-state-text", "p-scene-confirm", "p-scene-pin", "p-scene-text-size", "p-scene-text-bold", "p-scene-text-italic", "p-scene-text-underline", "p-weather-unit", "p-weather-decimals", "p-weather-icon", "p-presence-mode", "p-setpoint-step", "p-image", "p-imagesource", "p-image-icon-id", "p-camerasource", "p-camera-fit", "p-camera-pace", "p-camera-live-url", "p-camera-live-fps", "p-camera-jpeg-quality", "p-camera-interval", "p-batterypad", "p-batterylabel", "p-displaysource", "p-display-unit", "p-display-decimals", "p-display-icon", "p-chart-period", "p-chart-style", "p-chart-color", "p-chart-axes", "p-chart-grid", "p-chart-value", "p-chart-unit", "p-chart-decimals", "p-chart-y-mode", "p-chart-y-min", "p-chart-y-max", "p-chart-yesterday", "p-chart-refresh", "p-chart-bitmap", "p-chart-extra-ids", "p-flow-unit", "p-flow-decimals", "p-dim-show-switch", "p-dim-show-bar", "p-dim-show-percent", "p-dim-show-state-text", "p-dim-layout", "p-dim-tap", "p-text-size", "p-threshold", "p-status-color"]) {
+for (const id of ["p-title", "p-show-title", "p-title-icon", "p-title-align", "p-bg-color", "p-bg-transparent", "p-own-on", "p-on-color", "p-group", "p-snap", "p-col", "p-row", "p-icon", "p-value-icon", "p-prefix", "p-iconon", "p-iconoff", "p-icon-colors", "p-icon-off-color", "p-icon-on-color", "p-show-icon", "p-show-state-text", "p-unit", "p-decimals", "p-action", "p-value-on", "p-value-off", "p-confirm", "p-pin", "p-actionkind", "p-target", "p-text", "p-label-style", "p-label-size", "p-label-bold", "p-label-italic", "p-label-underline", "p-sep-orient", "p-sep-thickness", "p-sep-color", "p-scene-actionid", "p-scene-show-icon", "p-scene-iconon", "p-scene-iconoff", "p-scene-icon-colors", "p-scene-icon-off-color", "p-scene-icon-on-color", "p-scene-show-state-text", "p-scene-confirm", "p-scene-pin", "p-shutter-variable", "p-shutter-confirm", "p-scene-text-size", "p-scene-text-bold", "p-scene-text-italic", "p-scene-text-underline", "p-weather-unit", "p-weather-decimals", "p-weather-icon", "p-presence-mode", "p-setpoint-step", "p-image", "p-imagesource", "p-image-icon-id", "p-camerasource", "p-camera-fit", "p-camera-pace", "p-camera-live-url", "p-camera-live-fps", "p-camera-jpeg-quality", "p-camera-interval", "p-batterypad", "p-batterylabel", "p-displaysource", "p-display-unit", "p-display-decimals", "p-display-icon", "p-chart-period", "p-chart-style", "p-chart-color", "p-chart-axes", "p-chart-grid", "p-chart-value", "p-chart-unit", "p-chart-decimals", "p-chart-y-mode", "p-chart-y-min", "p-chart-y-max", "p-chart-yesterday", "p-chart-refresh", "p-chart-bitmap", "p-chart-extra-ids", "p-flow-unit", "p-flow-decimals", "p-dim-show-switch", "p-dim-show-bar", "p-dim-show-percent", "p-dim-show-state-text", "p-dim-layout", "p-dim-tap", "p-text-size", "p-threshold", "p-status-color"]) {
   if ($(id)) $(id).addEventListener("change", applyProperties);
 }
 initFlowTables();
@@ -4965,6 +5087,12 @@ function validateLayout(layout) {
       }
       if (tile.kind === "scene" && !(Array.isArray(tile.sceneSteps) && tile.sceneSteps.some((step) => step.variableId))) {
         throw new Error(`Szene „${tile.title || tile.tileId}“ braucht eine schaltbare Aktions-Variable.`);
+      }
+      if (tile.kind === "shutter" && (!tile.variableId || !tile.actionId)) {
+        throw new Error(`Rollladen „${tile.title || tile.tileId}“: bitte einen Rollladen wählen.`);
+      }
+      if (tile.kind === "shutter" && (tile.rowSpan || 1) < 2) {
+        throw new Error(`Rollladen „${tile.title || tile.tileId}“ braucht mindestens zwei Kachelzeilen.`);
       }
       if (tile.kind === "weather" && !tile.variableId) throw new Error(`Wetter „${tile.title || tile.tileId}“ braucht eine Temperaturvariable.`);
       if (tile.kind === "presence" && !tile.variableId) throw new Error(`Anwesenheit „${tile.title || tile.tileId}“ braucht eine Variable.`);

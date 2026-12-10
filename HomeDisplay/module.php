@@ -13,7 +13,7 @@ class HomeDisplay extends IPSModuleStrict
     private const MODULE_ID = '{4E8A1C67-9D32-4B5F-A6E1-0C7B2F94D813}';
     private const LIBRARY_ID = '{078F2CCC-248B-E9F8-37A2-89E15868706B}';
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 39;
+    private const MODULE_BUILD = 40;
     private const SERVICE_RETRY_MS = 5000;
     private const SERVICE_RETRY_MAX = 24;
 
@@ -333,7 +333,7 @@ class HomeDisplay extends IPSModuleStrict
             if ($type === 1 || $type === 3) {
                 $mediaRole = HomeDisplayMedia::variableMediaRole($variableId);
             }
-            $rows[] = [
+            $row = [
                 'id' => $variableId,
                 'name' => (string) ($object['ObjectName'] ?? ''),
                 'path' => $this->objectPath((int) ($object['ParentID'] ?? 0), $names),
@@ -346,6 +346,16 @@ class HomeDisplay extends IPSModuleStrict
                 'actionKind' => $this->actionKind($variable),
                 'archived' => HomeDisplayChart::variableLogged($variableId),
             ];
+            if ($profile === 'RLS.Position') {
+                $info = HomeDisplayPanelSchema::shutterInfo($variableId);
+                if ($info !== []) {
+                    $row['shutter'] = [
+                        'stepLabel' => (string) ($info['stepLabel'] ?? ''),
+                        'automatic' => (bool) ($info['automatic'] ?? false),
+                    ];
+                }
+            }
+            $rows[] = $row;
             if (count($rows) >= 5000) {
                 break;
             }
@@ -1336,6 +1346,10 @@ class HomeDisplay extends IPSModuleStrict
                     $tiles[] = $this->sceneStateTile($tile, $tileId, $pending);
                     continue;
                 }
+                if ($kind === 'shutter') {
+                    $tiles[] = $this->shutterStateTile($tile, $tileId, $pending);
+                    continue;
+                }
                 if ($kind === 'weather') {
                     $tiles[] = $this->weatherStateTile($tile, $tileId);
                     continue;
@@ -1569,6 +1583,37 @@ class HomeDisplay extends IPSModuleStrict
             'quality' => $actionId !== '' ? 'ok' : 'empty',
             'pending' => isset($pending[$tileId]),
         ];
+    }
+
+    /**
+     * Rollladen: value ist der Öffnungsgrad (100 offen, 0 zu), motion 0 steht, 1 fährt auf, 2 fährt ab.
+     *
+     * @param array<string, mixed> $tile
+     * @param array<string, mixed> $pending
+     * @return array<string, mixed>
+     */
+    private function shutterStateTile(array $tile, string $tileId, array $pending): array
+    {
+        $variableId = (int) ($tile['variableId'] ?? 0);
+        if ($variableId <= 0 || !IPS_VariableExists($variableId)) {
+            return ['tileId' => $tileId, 'value' => null, 'text' => '—', 'quality' => 'empty', 'pending' => false];
+        }
+        $position = max(0, min(100, (int) round((float) GetValue($variableId))));
+        $motionId = HomeDisplayPanelSchema::shutterMotionId($variableId);
+        $motion = $motionId > 0 ? (int) GetValue($motionId) : 0;
+        $info = $motion !== 0 ? HomeDisplayPanelSchema::shutterInfo($variableId) : [];
+        $entry = [
+            'tileId' => $tileId,
+            'value' => $position,
+            'motion' => $motion,
+            'text' => $motion === 1 ? 'fährt auf' : ($motion === 2 ? 'fährt ab' : ($position >= 100 ? 'Offen' : ($position <= 0 ? 'Zu' : $position . ' %'))),
+            'quality' => isset($pending[$tileId]) ? 'pending' : 'ok',
+            'pending' => isset($pending[$tileId]),
+        ];
+        if (isset($info['target']) && is_int($info['target'])) {
+            $entry['target'] = $info['target'];
+        }
+        return $entry;
     }
 
     /** @param array<string, mixed> $tile @return array<string, mixed> */

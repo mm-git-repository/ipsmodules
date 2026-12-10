@@ -1,0 +1,16 @@
+{
+    "id": "{44BD89BC-2B78-4762-9E28-A0FE0A8B91FD}",
+    "name": "Rolladensteuerung",
+    "type": 3,
+    "vendor": "MM-Modules",
+    "aliases": [
+        "Rolladensteuerung",
+        "Rollladensteuerung",
+        "Shutter Control"
+    ],
+    "url": "https://github.com/mm-git-repository/ipsmodules.git",
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "RLS"
+}

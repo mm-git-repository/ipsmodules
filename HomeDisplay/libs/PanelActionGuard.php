@@ -47,7 +47,7 @@ final class HomeDisplayPanelActionGuard
             throw new RuntimeException('Zu viele Aktionen in kurzer Zeit.');
         }
         $tileKind = (string) ($tile['kind'] ?? 'value');
-        if ($tile === null || !in_array($tileKind, ['value', 'scene'], true)) {
+        if ($tile === null || !in_array($tileKind, ['value', 'scene', 'shutter'], true)) {
             throw new InvalidArgumentException('Aktion nicht freigegeben.');
         }
         if ((string) ($tile['actionId'] ?? '') === '' || (string) $tile['actionId'] !== $actionId) {
@@ -107,11 +107,34 @@ final class HomeDisplayPanelActionGuard
         if ((int) ($variable['VariableAction'] ?? 0) <= 0 && (int) ($variable['VariableCustomAction'] ?? 0) <= 0) {
             throw new InvalidArgumentException('Variable ist nicht schaltbar.');
         }
+        if ($tileKind === 'shutter') {
+            return [
+                'duplicate' => false,
+                'variableId' => $variableId,
+                'value' => self::shutterValue($body['value'] ?? null, HomeDisplayPanelSchema::shutterMotionId($variableId) > 0),
+            ];
+        }
         return [
             'duplicate' => false,
             'variableId' => $variableId,
             'value' => self::value($tile, GetValue($variableId), $body['value'] ?? null),
         ];
+    }
+
+    /** Rollladen: nur die fünf Stufen; Anhalten (-1) nur bei einer Rolladensteuerung. */
+    public static function shutterValue(mixed $value, bool $canStop): int
+    {
+        if (!is_numeric($value)) {
+            throw new InvalidArgumentException('Wert fehlt.');
+        }
+        $number = (int) round((float) $value);
+        if ($number === HomeDisplayPanelSchema::SHUTTER_STOP && $canStop) {
+            return $number;
+        }
+        if (!in_array($number, HomeDisplayPanelSchema::SHUTTER_STEPS, true)) {
+            throw new InvalidArgumentException('Wert außerhalb des zulässigen Bereichs.');
+        }
+        return $number;
     }
 
     /**

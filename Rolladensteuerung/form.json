@@ -1,0 +1,148 @@
+{
+    "elements": [
+        {
+            "type": "Label",
+            "caption": "Ein Modul je Raum. Jeder Rollladen braucht einen Richtungsschalter (wählt Auf oder Ab) und einen Stromschalter (schaltet den Motor ein oder aus). Die Richtung wird nur ohne Strom umgeschaltet. Die Laufzeit gilt je 25-%-Stufe; zu den Endlagen Offen und Zu läuft der Nachlauf dazu."
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Rollläden",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "List",
+                    "name": "Shutters",
+                    "caption": "Rollläden",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "200px",
+                            "add": "Rollladen",
+                            "edit": { "type": "ValidationTextBox" }
+                        },
+                        {
+                            "caption": "Richtung (Auf/Ab)",
+                            "name": "DirectionVariable",
+                            "width": "200px",
+                            "add": 0,
+                            "edit": { "type": "SelectVariable" }
+                        },
+                        {
+                            "caption": "Richtung EIN = Auf",
+                            "name": "DirectionOnIsUp",
+                            "width": "120px",
+                            "add": true,
+                            "edit": { "type": "CheckBox" }
+                        },
+                        {
+                            "caption": "Strom (Motor)",
+                            "name": "PowerVariable",
+                            "width": "200px",
+                            "add": 0,
+                            "edit": { "type": "SelectVariable" }
+                        },
+                        {
+                            "caption": "Laufzeit je Stufe",
+                            "name": "StepSeconds",
+                            "width": "150px",
+                            "add": 2.5,
+                            "edit": { "type": "NumberSpinner", "digits": 1, "minimum": 0.2, "maximum": 120, "suffix": " s" }
+                        },
+                        {
+                            "caption": "Nachlauf Endlage",
+                            "name": "EndExtraSeconds",
+                            "width": "150px",
+                            "add": 1.5,
+                            "edit": { "type": "NumberSpinner", "digits": 1, "minimum": 0, "maximum": 60, "suffix": " s" }
+                        },
+                        {
+                            "caption": "Automatik",
+                            "name": "Automatic",
+                            "width": "100px",
+                            "add": true,
+                            "edit": { "type": "CheckBox" }
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Die Reihenfolge der Liste bestimmt die Variablen Pos1, Pos2 und so weiter. Beim Löschen einer Zeile rücken die folgenden Rollläden nach."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Automatik",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "Select",
+                    "name": "AutoMode",
+                    "caption": "Automatik nach",
+                    "onChange": "IPS_RequestAction($id, 'FormMode', $AutoMode);",
+                    "options": [
+                        { "caption": "Keine Automatik", "value": 0 },
+                        { "caption": "Uhrzeit", "value": 1 },
+                        { "caption": "Tageslicht: Sonnenauf- und -untergang", "value": 2 },
+                        { "caption": "Tageslicht: Helligkeitssensor", "value": 3 }
+                    ]
+                },
+                {
+                    "type": "Select",
+                    "name": "OpenPosition",
+                    "caption": "Morgens fahren auf",
+                    "options": [
+                        { "caption": "Offen", "value": 100 },
+                        { "caption": "75 %", "value": 75 },
+                        { "caption": "50 %", "value": 50 },
+                        { "caption": "25 %", "value": 25 }
+                    ]
+                },
+                {
+                    "type": "Select",
+                    "name": "ClosePosition",
+                    "caption": "Abends fahren auf",
+                    "options": [
+                        { "caption": "Zu", "value": 0 },
+                        { "caption": "25 %", "value": 25 },
+                        { "caption": "50 %", "value": 50 },
+                        { "caption": "75 %", "value": 75 }
+                    ]
+                },
+                { "type": "SelectTime", "name": "OpenTime", "caption": "Öffnen um" },
+                { "type": "SelectTime", "name": "CloseTime", "caption": "Schließen um" },
+                {
+                    "type": "Label",
+                    "name": "SunHint",
+                    "caption": "Sonnenauf- und -untergang kommen aus der Standort-Instanz von IP-Symcon. Ein negativer Versatz fährt früher, ein positiver später."
+                },
+                { "type": "NumberSpinner", "name": "SunOpenOffset", "caption": "Versatz Sonnenaufgang", "suffix": " min", "minimum": -240, "maximum": 240 },
+                { "type": "NumberSpinner", "name": "SunCloseOffset", "caption": "Versatz Sonnenuntergang", "suffix": " min", "minimum": -240, "maximum": 240 },
+                { "type": "SelectTime", "name": "EarliestOpen", "caption": "Frühestens öffnen um" },
+                { "type": "SelectVariable", "name": "LuxVariable", "caption": "Helligkeitssensor (Lux)" },
+                { "type": "NumberSpinner", "name": "LuxOpen", "caption": "Öffnen ab", "suffix": " lx", "digits": 0, "minimum": 0, "maximum": 200000 },
+                { "type": "NumberSpinner", "name": "LuxClose", "caption": "Schließen unter", "suffix": " lx", "digits": 0, "minimum": 0, "maximum": 200000 },
+                { "type": "NumberSpinner", "name": "LuxDelay", "caption": "Wert muss so lange anliegen", "suffix": " min", "minimum": 0, "maximum": 120 },
+                {
+                    "type": "Label",
+                    "caption": "Die Automatik fährt nur Rollläden mit Haken in der Spalte Automatik. Ein- und ausschalten lässt sie sich über die Variable Automatik oder die Kachel."
+                }
+            ]
+        }
+    ],
+    "actions": [
+        { "type": "Button", "caption": "Alle öffnen", "onClick": "RLS_MoveAll($id, 100);" },
+        { "type": "Button", "caption": "Alle auf 50 %", "onClick": "RLS_MoveAll($id, 50);" },
+        { "type": "Button", "caption": "Alle schließen", "onClick": "RLS_MoveAll($id, 0);" },
+        { "type": "Button", "caption": "Alle anhalten", "onClick": "RLS_StopAll($id);" }
+    ],
+    "status": [
+        { "code": 102, "icon": "active", "caption": "Aktiv" },
+        { "code": 104, "icon": "inactive", "caption": "Noch kein Rollladen angelegt" },
+        { "code": 201, "icon": "error", "caption": "Bei einem Rollladen fehlt der Richtungs- oder Stromschalter, oder beide sind gleich" }
+    ]
+}

@@ -15,6 +15,7 @@ Die Bibliothek bündelt mehrere Gerätemodule in einem Repo: Symcon erkennt jede
 | **Yieryi Wasserqualität** | `mm/TuyaWaterQuality/` | Yieryi / Tuya 7-in-1 Wasserqualitätssensor (pH, ORP, EC, TDS) per lokalem Tuya-Protokoll |
 | **Pool Steuerung** | `mm/PoolControl/` | Zentrale Pool-Logik: Grenzwerte, Alarme, Dosierungsempfehlungen (Bayrol Miami Outdoor), pH-Sync zu WifiWhirl |
 | **Gardena Smart Gateway** | `mm/GardenaSmartGateway/` (+ Valve/Power/Sensor) | Lokales Gardena-Gateway per WebSocket — Bewässerung, Power, Sensor |
+| **Rolladensteuerung** | `Rolladensteuerung/` | Rollläden eines Raums über Richtungs- und Stromschalter in fünf Stufen, Automatik nach Zeit, Sonnenstand oder Helligkeit — [Details](Rolladensteuerung/README.md) |
 
 **Aktuelle Version:** Bibliothek **1.4 (Build 57)** · Gardena Smart Gateway **1.0 (Build 2)**
 

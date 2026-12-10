@@ -70,6 +70,7 @@
             <div class="palette-item" draggable="true" data-kind="nav">Seitenwechsler</div>
                         <div class="palette-item" draggable="true" data-kind="chart">Diagramm</div>
             <div class="palette-item" draggable="true" data-kind="scene">Szene</div>
+            <div class="palette-item" draggable="true" data-kind="shutter">Rollladen</div>
             <div class="palette-item" draggable="true" data-kind="weather">Wetter</div>
             <div class="palette-item" draggable="true" data-kind="presence">Anwesenheit</div>
             <div class="palette-item" draggable="true" data-kind="energyflow">Energiefluss</div>
@@ -143,7 +144,7 @@
           <div class="row">
             <label id="p-own-on-wrap"><input id="p-own-on" type="checkbox"> Farbe Ein <input id="p-on-color" type="color" value="#ffb547"></label>
           </div>
-          <div class="row" data-for="scene">
+          <div class="row" data-for="scene shutter">
             <label>PIN-Schutz
               <select id="p-scene-pin">
                 <option value="">keiner</option>
@@ -258,6 +259,14 @@
           <label><input id="p-scene-confirm" type="checkbox"> Bestätigung an der Anzeige</label>
           <div id="p-scene-steps"></div>
           <button type="button" id="p-scene-add">Lampe hinzufügen</button>
+        </div>
+        <div data-for="shutter">
+          <label>Rollladen
+            <select id="p-shutter-variable"></select>
+          </label>
+          <p id="p-shutter-info" class="hint"></p>
+          <label><input id="p-shutter-confirm" type="checkbox"> Bestätigung an der Anzeige</label>
+          <p class="hint">Fünf Stufen von oben nach unten: Offen, 75 %, 50 %, 25 %, Zu. Tippen während der Fahrt hält an. Laufzeit und Automatik stellt die Instanz „Rolladensteuerung“ des Raums ein.</p>
         </div>
         <div data-for="weather">
           <label>Temperatur-Variable <span class="pick-row"><input id="p-weather-variable" readonly placeholder="Auswählen"><button type="button" class="pick-var" data-pick="weather">Auswählen</button></span></label>
