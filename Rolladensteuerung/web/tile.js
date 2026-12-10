@@ -10,6 +10,8 @@
     /* Laufende Fahrten: Startzeit im Browser, damit das Bild zwischen den Meldungen weiterläuft. */
     var motionStart = {};
     var animating = false;
+    /* Erst nach der ersten Nachricht des Moduls gilt eine leere Liste als „kein Rollladen angelegt“. */
+    var loaded = false;
 
     function esc(s) {
         return String(s == null ? '' : s)
@@ -20,10 +22,14 @@
     }
 
     function request(ident, value) {
-        if (typeof window.requestAction === 'function') {
-            return Promise.resolve(window.requestAction(ident, value));
+        if (typeof window.requestAction !== 'function') {
+            return Promise.reject(new Error('requestAction nicht verfügbar'));
         }
-        return Promise.reject(new Error('requestAction nicht verfügbar'));
+        try {
+            return Promise.resolve(window.requestAction(ident, value));
+        } catch (e) {
+            return Promise.reject(e);
+        }
     }
 
     function setMsg(text) {
@@ -113,11 +119,18 @@
     function render() {
         var list = Array.isArray(state.shutters) ? state.shutters : [];
         var autoReady = (state.autoMode | 0) !== 0;
+        var autoOn = autoReady && state.automatic === true;
+        var autoText = autoReady ? 'Automatik ' + (autoOn ? 'an' : 'aus') : 'Keine Automatik';
         var html = '<div class="rls-head"><div><div class="rls-title">' + esc(state.name || 'Rollläden') + '</div>' +
             '<div class="rls-sub">' + esc(state.nextEvent || '') + '</div>' +
             (state.lastEvent ? '<div class="rls-sub">Zuletzt: ' + esc(state.lastEvent) + '</div>' : '') + '</div>' +
-            '<button type="button" class="rls-auto' + (state.automatic ? ' on' : '') + '" data-auto="1"' + (autoReady ? '' : ' disabled') + '>' +
-            'Automatik ' + (state.automatic ? 'an' : 'aus') + '</button></div>';
+            '<button type="button" class="rls-auto' + (autoOn ? ' on' : '') + '" data-auto="1"' + (autoReady ? '' : ' disabled') +
+            ' aria-pressed="' + (autoOn ? 'true' : 'false') + '">' + autoText + '</button></div>';
+        if (!loaded && !list.length) {
+            root.innerHTML = html + '<div class="rls-empty">Lade …</div><div class="rls-msg"></div>';
+            bind();
+            return;
+        }
         if (!list.length) {
             html += '<div class="rls-empty">Noch kein Rollladen angelegt. In der Instanz unter Rollläden eintragen.</div>';
         } else {
@@ -151,11 +164,18 @@
         paintWindows();
     }
 
+    function showError(e) {
+        setMsg(String(e && e.message ? e.message : e));
+    }
+
     function move(shutter, position) {
         setMsg('');
-        request('Move', JSON.stringify({ shutter: shutter, position: position })).catch(function (e) {
-            setMsg(String(e && e.message ? e.message : e));
-        });
+        request('Move', JSON.stringify({ shutter: shutter, position: position })).catch(showError);
+    }
+
+    function stop(shutter) {
+        setMsg('');
+        request('Stop', JSON.stringify({ shutter: shutter })).catch(showError);
     }
 
     function bindZones() {
@@ -164,7 +184,7 @@
                 var index = parseInt(zone.getAttribute('data-shutter'), 10);
                 var shutter = (state.shutters || []).filter(function (s) { return s.index === index; })[0];
                 if (shutter && (shutter.motion | 0)) {
-                    request('Stop', JSON.stringify({ shutter: index }));
+                    stop(index);
                     return;
                 }
                 move(index, parseInt(zone.getAttribute('data-move'), 10));
@@ -180,24 +200,29 @@
         });
         root.querySelectorAll('[data-stop]').forEach(function (btn) {
             btn.addEventListener('click', function () {
-                request('Stop', JSON.stringify({ shutter: parseInt(btn.getAttribute('data-stop'), 10) }));
+                stop(parseInt(btn.getAttribute('data-stop'), 10));
             });
         });
         var auto = root.querySelector('[data-auto]');
         if (auto) {
             auto.addEventListener('click', function () {
-                request('Automatic', !state.automatic).catch(function (e) {
-                    setMsg(String(e && e.message ? e.message : e));
+                if (auto.disabled) return;
+                var want = state.automatic !== true;
+                state.automatic = want;
+                render();
+                request('Automatic', want).catch(function (e) {
+                    showError(e);
+                    refresh();
                 });
             });
         }
         bindZones();
     }
 
-    function apply(next) {
-        if (!next || typeof next !== 'object') return;
-        var list = Array.isArray(next.shutters) ? next.shutters : [];
-        list.forEach(function (shutter) {
+    /* Nur vollständige Stände übernehmen: eine fremde oder leere Nachricht darf die Liste nicht löschen. */
+    function apply(next, fromModule) {
+        if (!next || typeof next !== 'object' || Array.isArray(next) || !Array.isArray(next.shutters)) return;
+        next.shutters.forEach(function (shutter) {
             var motion = shutter.motion | 0;
             if (motion) {
                 motionStart[shutter.index] = { at: Date.now(), from: Number(shutter.position) || 0 };
@@ -206,8 +231,25 @@
             }
         });
         state = next;
+        if (fromModule) loaded = true;
         render();
-        if (list.some(function (s) { return (s.motion | 0) !== 0; })) startAnimation();
+        if (next.shutters.some(function (s) { return (s.motion | 0) !== 0; })) startAnimation();
+    }
+
+    /* Das HTML der Kachel kann älter sein als der Stand im Modul; daher nach dem Laden frisch abfragen. */
+    function refresh() {
+        request('Refresh', '').catch(function () {});
+    }
+
+    function refreshUntilLoaded(attempt) {
+        if (loaded) return;
+        if (attempt > 10) {
+            loaded = true;
+            render();
+            return;
+        }
+        if (typeof window.requestAction === 'function') refresh();
+        setTimeout(function () { refreshUntilLoaded(attempt + 1); }, attempt === 0 ? 300 : 1500);
     }
 
     window.handleMessage = function (data) {
@@ -218,8 +260,10 @@
                 return;
             }
         }
-        apply(data);
+        apply(data, true);
     };
 
-    apply(state);
+    apply(state, false);
+    if (!Array.isArray(state.shutters)) render();
+    refreshUntilLoaded(0);
 })();

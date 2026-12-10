@@ -16,7 +16,7 @@ require_once __DIR__ . '/libs/ShutterAutomatic.php';
 class Rolladensteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 4;
+    private const MODULE_BUILD = 5;
     private const LOCATION_MODULE = '{45E97A63-F870-408A-B259-2933F7EABF74}';
     private const MAX_SHUTTERS = 16;
     private const LIVE_TICK_MS = 1000;
@@ -94,6 +94,16 @@ class Rolladensteuerung extends IPSModuleStrict
         }
         $this->SetSummary(count($shutters) === 1 ? '1 Rollladen' : count($shutters) . ' Rollläden');
 
+        foreach ($this->GetMessageList() as $senderId => $messages) {
+            foreach ($messages as $message) {
+                $this->UnregisterMessage($senderId, $message);
+            }
+        }
+        $automaticId = $this->variableId('Automatic');
+        if ($automaticId > 0) {
+            $this->RegisterMessage($automaticId, VM_UPDATE);
+        }
+
         $mode = $this->ReadPropertyInteger('AutoMode');
         $this->SetTimerInterval('AutoTick', $mode === RolladenAutomatic::MODE_OFF ? 0 : 60000);
         if ($this->ReadAttributeInteger('LastCheck') <= 0) {
@@ -110,6 +120,14 @@ class Rolladensteuerung extends IPSModuleStrict
         }
         $this->updateNextEvent();
         $this->pushTile();
+    }
+
+    public function MessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data): void
+    {
+        if ($Message === VM_UPDATE && $SenderID === $this->variableId('Automatic')) {
+            $this->updateNextEvent();
+            $this->pushTile();
+        }
     }
 
     public function GetConfigurationForm(): string
@@ -156,8 +174,13 @@ class Rolladensteuerung extends IPSModuleStrict
         }
         switch ($Ident) {
             case 'Automatic':
-                $this->SetValue('Automatic', (bool) $Value);
+                $this->SetValue('Automatic', $this->flag($Value));
                 $this->WriteAttributeInteger('LastCheck', time());
+                $this->updateNextEvent();
+                $this->pushTile();
+                return;
+            case 'Refresh':
+                /* Die Kachel fragt nach dem Laden den aktuellen Stand ab; das HTML der Kachel kann älter sein. */
                 $this->updateNextEvent();
                 $this->pushTile();
                 return;
@@ -167,20 +190,25 @@ class Rolladensteuerung extends IPSModuleStrict
             case 'AutoTick':
                 $this->autoTick();
                 return;
+            /* Keine Ausgabe per echo: die Visualisierung zeigt jede Ausgabe einer Aktion als Fehler an. */
             case 'Move':
                 $payload = $this->payload($Value);
-                $ok = $this->Move((int) ($payload['shutter'] ?? 0), (int) ($payload['position'] ?? RolladenMotion::STOP));
-                echo json_encode(['ok' => $ok]);
+                if (!$this->Move((int) ($payload['shutter'] ?? 0), (int) ($payload['position'] ?? RolladenMotion::STOP))) {
+                    throw new Exception('Der Rollladen konnte nicht gefahren werden.');
+                }
                 return;
             case 'Stop':
                 $payload = $this->payload($Value);
                 $shutter = (int) ($payload['shutter'] ?? 0);
-                $ok = $shutter > 0 ? $this->Stop($shutter) : $this->StopAll();
-                echo json_encode(['ok' => $ok]);
+                if (!($shutter > 0 ? $this->Stop($shutter) : $this->StopAll())) {
+                    throw new Exception('Der Rollladen konnte nicht angehalten werden.');
+                }
                 return;
             case 'MoveAll':
                 $payload = $this->payload($Value);
-                echo json_encode(['ok' => $this->MoveAll((int) ($payload['position'] ?? RolladenMotion::STOP))]);
+                if (!$this->MoveAll((int) ($payload['position'] ?? RolladenMotion::STOP))) {
+                    throw new Exception('Nicht alle Rollläden konnten gefahren werden.');
+                }
                 return;
             case 'FormMode':
                 $this->updateFormVisibility((int) $Value);
@@ -741,6 +769,7 @@ class Rolladensteuerung extends IPSModuleStrict
             $source,
             $moved
         ));
+        $this->pushTile();
     }
 
     /** @return array{sunrise?: int, sunset?: int} */
@@ -990,6 +1019,15 @@ class Rolladensteuerung extends IPSModuleStrict
     private function unlock(): void
     {
         IPS_SemaphoreLeave('RLS_' . $this->InstanceID);
+    }
+
+    /** Schalterwert aus der Visualisierung; dort kann ein Wahrheitswert auch als Text "false" ankommen. */
+    private function flag(mixed $value): bool
+    {
+        if (is_string($value)) {
+            return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? false;
+        }
+        return (bool) $value;
     }
 
     /** @return array<string, mixed> */
