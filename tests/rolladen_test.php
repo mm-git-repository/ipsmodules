@@ -79,6 +79,23 @@ check('secondsLabel 1,25', RolladenMotion::secondsLabel(1250), '1,25 s');
 check('isTarget 50', RolladenMotion::isTarget(50), true);
 check('isTarget 40', RolladenMotion::isTarget(40), false);
 
+/* Referenzfahrt bei unbekannter Position */
+check('Referenz Zu', RolladenMotion::reference(0), [100.0, 0, null]);
+check('Referenz Offen', RolladenMotion::reference(100), [0.0, 100, null]);
+check('Referenz Zwischenstufe', RolladenMotion::reference(50), [0.0, 100, 50]);
+check('Referenz Zu fährt voll', RolladenMotion::plan(100.0, 0, 2500, 1500), ['direction' => RolladenMotion::DOWN, 'durationMs' => 11500]);
+
+/* Kalibrierung: Laufzeit aus der Zeit für den vollen Weg */
+check('Messung 10,4 s', RolladenMotion::stepSecondsFromTravel(10400), 2.6);
+check('Messung 10 s', RolladenMotion::stepSecondsFromTravel(10000), 2.5);
+check('Messung zu kurz', RolladenMotion::stepSecondsFromTravel(400), null);
+check('Messung zu lang', RolladenMotion::stepSecondsFromTravel(600000), null);
+check('Runter ab Offen', RolladenMotion::isFullTravelStart(RolladenMotion::DOWN, 100.0), true);
+check('Runter ab 75', RolladenMotion::isFullTravelStart(RolladenMotion::DOWN, 75.0), false);
+check('Hoch ab Zu', RolladenMotion::isFullTravelStart(RolladenMotion::UP, 0.0), true);
+check('Hoch ab 25', RolladenMotion::isFullTravelStart(RolladenMotion::UP, 25.0), false);
+check('Stillstand misst nicht', RolladenMotion::isFullTravelStart(RolladenMotion::IDLE, 0.0), false);
+
 /* Schaltfolge: Richtung nur ohne Strom umschalten */
 check('Start ohne Richtungswechsel', RolladenMotion::switchSteps(false), ['power_on']);
 check('Richtungswechsel immer ohne Strom', RolladenMotion::switchSteps(true), ['power_off', 'pause', 'direction', 'settle', 'power_on']);

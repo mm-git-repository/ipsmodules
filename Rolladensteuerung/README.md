@@ -24,6 +24,18 @@ Die Reihenfolge der Liste bestimmt die Nummer des Rollladens. Wird ein Eintrag m
 - Anhalten: `RLS_Stop($id, n)` bzw. `RLS_Move($id, n, -1)`; alle Rollläden: `RLS_StopAll($id)`.
 - Alle Rollläden: `RLS_MoveAll($id, Position)`.
 
+### Kalibrierung
+
+Das Modul bekommt keine Rückmeldung vom Motor. Es kennt die Position nur aus seinen eigenen Fahrten und muss sie einmal gesetzt bekommen. Dafür gibt es im Konfigurationsformular unter **Kalibrierung** die Knöpfe **Hoch**, **Runter**, **Stopp**, **Jetzt ist es offen** und **Jetzt ist es zu**:
+
+1. Rollladen wählen, mit **Hoch** ganz öffnen, dann **Jetzt ist es offen** drücken. Das Modul hält den Motor an und merkt sich 100 %.
+2. **Runter** drücken. Sobald der Rollladen ganz zu ist, **Jetzt ist es zu** drücken. Das Modul hält an, merkt sich 0 % und rechnet aus der gestoppten Zeit die **Laufzeit je Stufe** (voller Weg geteilt durch 4). Der Wert steht danach in der Liste.
+3. Entsprechend funktioniert es auch umgekehrt (erst zu setzen, dann Hoch, bei ganz offen **Jetzt ist es offen**). Die zuletzt gemessene Laufzeit gilt.
+
+Eine Messung entsteht nur, wenn die Fahrt an der Gegen-Endlage begonnen hat und „Jetzt ist es …“ gedrückt wird, während der Rollladen noch fährt. Wer vorher **Stopp** drückt, setzt nur die Position (die ist dann unbekannt). Eine Handfahrt endet nach 2 Minuten von selbst. Die Messung enthält die Reaktionszeit beim Drücken; wenn der Rollladen danach zu kurz oder zu lang fährt, den **Nachlauf Endlage** anpassen.
+
+Kennt das Modul die Position noch nicht (neu angelegt oder nach **Positionen neu einlernen**), macht der erste Befehl eine Referenzfahrt: Zu und Offen fahren die volle Laufzeit plus Nachlauf bis zum Anschlag, eine Zwischenstufe fährt erst ganz auf und dann auf die Stufe. Im Debug der Instanz steht jede Fahrt („Fahrt“) und jedes Schalten von Strom und Richtung („Schalter“).
+
 Die Richtung wird nur ohne Strom umgeschaltet. Vor jedem Richtungswechsel geht daher zuerst der Strom aus, dann 0,4 s Pause, Richtungsrelais umschalten, 0,2 s Wartezeit und zuletzt der Strom wieder an. Beim Übernehmen der Konfiguration schaltet das Modul alle Strom-Schalter aus, außer bei Rollläden, die gerade fahren. Ein Stopp schaltet nur den Strom ab; die Richtung bleibt stehen. Ein neuer Befehl während der Fahrt startet von der geschätzten aktuellen Position aus; ohne Richtungswechsel läuft der Motor einfach weiter. Während der Fahrt aktualisiert das Modul die Position jede Sekunde, damit Kachel und Hausanzeige mitlaufen.
 
 ## Automatik

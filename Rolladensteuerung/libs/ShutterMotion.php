@@ -110,6 +110,45 @@ final class RolladenMotion
         return max($position, min((float) $run['target'], (float) $run['from']));
     }
 
+    /** Sicherheitsabschaltung einer Handfahrt (Kalibrierung), falls niemand „Jetzt ist es offen/zu“ drückt. */
+    public const MANUAL_MAX_MS = 120000;
+
+    /** Eine Messung gilt nur, wenn die Fahrt an der Gegen-Endlage begann: Runter ab Offen, Hoch ab Zu. */
+    public static function isFullTravelStart(int $direction, float $startPosition): bool
+    {
+        if ($direction === self::DOWN) {
+            return $startPosition >= 99.5;
+        }
+        return $direction === self::UP && $startPosition <= 0.5;
+    }
+
+    /** Laufzeit je Stufe in Sekunden aus der Zeit für den vollen Weg (vier Stufen); null bei unplausibler Dauer. */
+    public static function stepSecondsFromTravel(int $travelMs): ?float
+    {
+        $stepMs = $travelMs / intdiv(100, self::STEP);
+        if ($stepMs < self::MIN_STEP_MS || $stepMs > self::MAX_STEP_MS) {
+            return null;
+        }
+        return round($stepMs / 1000, 2);
+    }
+
+    /**
+     * Erste Fahrt ohne bekannte Position: Das Modul rechnet von der Gegen-Endlage aus, damit der Rollladen
+     * sicher bis zum Anschlag fährt. Für eine Zwischenstufe fährt er erst ganz auf und danach auf die Stufe.
+     *
+     * @return array{0: float, 1: int, 2: int|null} angenommener Start, erstes Ziel, Folgeziel
+     */
+    public static function reference(int $target): array
+    {
+        if ($target === 0) {
+            return [100.0, 0, null];
+        }
+        if ($target === 100) {
+            return [0.0, 100, null];
+        }
+        return [0.0, 100, $target];
+    }
+
     /**
      * Schaltfolge für einen Motor mit Richtungs- und Stromschalter.
      *

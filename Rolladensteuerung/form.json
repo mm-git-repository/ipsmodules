@@ -50,7 +50,7 @@
                             "name": "StepSeconds",
                             "width": "150px",
                             "add": 2.5,
-                            "edit": { "type": "NumberSpinner", "digits": 1, "minimum": 0.2, "maximum": 120, "suffix": " s" }
+                            "edit": { "type": "NumberSpinner", "digits": 2, "minimum": 0.2, "maximum": 120, "suffix": " s" }
                         },
                         {
                             "caption": "Nachlauf Endlage",
@@ -135,10 +135,44 @@
         }
     ],
     "actions": [
+        {
+            "type": "ExpansionPanel",
+            "caption": "Kalibrierung",
+            "expanded": false,
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Das Modul bekommt keine Rückmeldung vom Motor und kennt die Position nur aus den eigenen Fahrten. So lernt es sie: 1. Rollladen wählen, mit Hoch ganz öffnen und „Jetzt ist es offen“ drücken. 2. Runter drücken und, sobald der Rollladen ganz zu ist, „Jetzt ist es zu“ drücken. Das Modul merkt sich die Position und rechnet aus der Zeit die Laufzeit je Stufe aus (voller Weg = 4 Stufen). Die Laufzeit steht danach in der Liste. Dazwischen nicht Stopp drücken, sonst gibt es keine Messung. Gilt für gespeicherte Rollläden: vorher Übernehmen."
+                },
+                {
+                    "type": "Select",
+                    "name": "CalibShutter",
+                    "caption": "Rollladen",
+                    "options": [{ "caption": "Noch kein Rollladen angelegt", "value": 0 }],
+                    "value": 0
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "Button", "caption": "Hoch", "onClick": "echo RLS_CalibrateMove($id, $CalibShutter, 1);" },
+                        { "type": "Button", "caption": "Runter", "onClick": "echo RLS_CalibrateMove($id, $CalibShutter, 2);" },
+                        { "type": "Button", "caption": "Stopp", "onClick": "echo RLS_CalibrateMove($id, $CalibShutter, 0);" }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        { "type": "Button", "caption": "Jetzt ist es offen", "onClick": "echo RLS_CalibrateMark($id, $CalibShutter, true);" },
+                        { "type": "Button", "caption": "Jetzt ist es zu", "onClick": "echo RLS_CalibrateMark($id, $CalibShutter, false);" }
+                    ]
+                }
+            ]
+        },
         { "type": "Button", "caption": "Alle öffnen", "onClick": "RLS_MoveAll($id, 100);" },
         { "type": "Button", "caption": "Alle auf 50 %", "onClick": "RLS_MoveAll($id, 50);" },
         { "type": "Button", "caption": "Alle schließen", "onClick": "RLS_MoveAll($id, 0);" },
-        { "type": "Button", "caption": "Alle anhalten", "onClick": "RLS_StopAll($id);" }
+        { "type": "Button", "caption": "Alle anhalten", "onClick": "RLS_StopAll($id);" },
+        { "type": "Button", "caption": "Positionen neu einlernen", "onClick": "RLS_ResetPositions($id); echo 'Der nächste Befehl fährt jeden Rollladen bis zum Anschlag.';" }
     ],
     "status": [
         { "code": 102, "icon": "active", "caption": "Aktiv" },

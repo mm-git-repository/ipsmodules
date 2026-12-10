@@ -16,7 +16,7 @@ require_once __DIR__ . '/libs/ShutterAutomatic.php';
 class Rolladensteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 3;
+    private const MODULE_BUILD = 4;
     private const LOCATION_MODULE = '{45E97A63-F870-408A-B259-2933F7EABF74}';
     private const MAX_SHUTTERS = 16;
     private const LIVE_TICK_MS = 1000;
@@ -120,7 +120,32 @@ class Rolladensteuerung extends IPSModuleStrict
         }
         $mode = $this->ReadPropertyInteger('AutoMode');
         $this->formVisibility($form['elements'], $mode);
+        if (isset($form['actions']) && is_array($form['actions'])) {
+            $this->calibrationOptions($form['actions']);
+        }
         return (string) json_encode($form, JSON_UNESCAPED_UNICODE);
+    }
+
+    /** Füllt die Rollladen-Auswahl der Kalibrierung mit den gespeicherten Rollläden. */
+    private function calibrationOptions(array &$elements): void
+    {
+        foreach ($elements as &$element) {
+            if (!is_array($element)) {
+                continue;
+            }
+            if (($element['name'] ?? '') === 'CalibShutter') {
+                $options = [];
+                foreach ($this->shutters() as $index => $shutter) {
+                    $options[] = ['caption' => $shutter['name'], 'value' => $index];
+                }
+                $element['options'] = $options !== [] ? $options : [['caption' => 'Noch kein Rollladen angelegt', 'value' => 0]];
+                $element['value'] = $options !== [] ? $options[0]['value'] : 0;
+            }
+            if (isset($element['items']) && is_array($element['items'])) {
+                $this->calibrationOptions($element['items']);
+            }
+        }
+        unset($element);
     }
 
     public function RequestAction(string $Ident, mixed $Value): void
@@ -209,6 +234,190 @@ class Rolladensteuerung extends IPSModuleStrict
         return $ok;
     }
 
+    /** Vergisst die Positionen stehender Rollläden; der nächste Befehl fährt dann bis zum Anschlag. */
+    public function ResetPositions(): bool
+    {
+        if (!$this->lock()) {
+            return false;
+        }
+        try {
+            $runs = $this->runs();
+            $positions = $this->positions();
+            foreach (array_keys($positions) as $index) {
+                if (!isset($runs[$index])) {
+                    unset($positions[$index]);
+                }
+            }
+            $this->savePositions($positions);
+        } finally {
+            $this->unlock();
+        }
+        $this->SendDebug('Fahrt', 'Positionen vergessen, der nächste Befehl fährt bis zum Anschlag', 0);
+        return true;
+    }
+
+    /**
+     * Kalibrierung: fährt den Rollladen von Hand. $Direction: 1 = hoch, 2 = runter, 0 = anhalten.
+     * Die Fahrt endet erst mit „Jetzt ist es offen/zu“, Stopp oder nach der Sicherheitszeit.
+     */
+    public function CalibrateMove(int $Shutter, int $Direction): string
+    {
+        $shutters = $this->shutters();
+        if (!isset($shutters[$Shutter])) {
+            return 'Rollladen nicht gefunden. Erst Rollläden anlegen und Übernehmen drücken.';
+        }
+        if (!in_array($Direction, [RolladenMotion::IDLE, RolladenMotion::UP, RolladenMotion::DOWN], true)) {
+            return 'Ungültige Richtung.';
+        }
+        if (!$this->lock()) {
+            return 'Das Modul ist gerade beschäftigt. Bitte noch einmal drücken.';
+        }
+        $shutter = $shutters[$Shutter];
+        try {
+            $nowMs = $this->nowMs();
+            $runs = $this->runs();
+            $positions = $this->positions();
+            $run = $runs[$Shutter] ?? null;
+            $manual = is_array($run) && !empty($run['manual']);
+
+            if ($Direction === RolladenMotion::IDLE) {
+                $this->stopMotor($shutter);
+                unset($runs[$Shutter], $positions[$Shutter]);
+                $this->SetValue('Motion' . $Shutter, RolladenMotion::IDLE);
+                $this->saveRuns($runs);
+                $this->savePositions($positions);
+                $this->scheduleTick($runs);
+                $message = $shutter['name'] . ' angehalten. Die Position ist unbekannt: jetzt „Jetzt ist es offen“ oder „Jetzt ist es zu“ drücken.';
+            } elseif ($manual && (int) $run['direction'] === $Direction) {
+                return $shutter['name'] . ' fährt bereits ' . RolladenMotion::motionLabel($Direction) . '.';
+            } else {
+                $start = null;
+                if (is_array($run) && !$manual) {
+                    $start = RolladenMotion::estimate($run, $nowMs, $shutter['stepMs']);
+                } elseif (!is_array($run) && array_key_exists($Shutter, $positions)) {
+                    $start = $positions[$Shutter];
+                }
+                $this->startMotor($shutter, $Direction);
+                $nowMs = $this->nowMs();
+                $runs[$Shutter] = [
+                    'direction' => $Direction,
+                    'from' => $start ?? 0.0,
+                    'target' => $Direction === RolladenMotion::UP ? 100 : 0,
+                    'startMs' => $nowMs,
+                    'endMs' => $nowMs + RolladenMotion::MANUAL_MAX_MS,
+                    'manual' => true,
+                    'startPos' => $start,
+                ];
+                unset($positions[$Shutter]);
+                $this->saveRuns($runs);
+                $this->savePositions($positions);
+                $this->SetValue('Motion' . $Shutter, $Direction);
+                $this->scheduleTick($runs);
+                $message = sprintf(
+                    '%s %s. Sobald er ganz %s ist, „Jetzt ist es %s“ drücken.',
+                    $shutter['name'],
+                    RolladenMotion::motionLabel($Direction),
+                    $Direction === RolladenMotion::UP ? 'offen' : 'zu',
+                    $Direction === RolladenMotion::UP ? 'offen' : 'zu'
+                );
+            }
+            $this->SendDebug('Kalibrierung', $shutter['name'] . ': ' . $message, 0);
+        } finally {
+            $this->unlock();
+        }
+        $this->pushTile();
+        return $message;
+    }
+
+    /**
+     * Kalibrierung: der Rollladen ist jetzt ganz offen ($Open) oder ganz zu. Das Modul hält den Motor an,
+     * merkt sich die Position und leitet die Laufzeit je Stufe ab, wenn die Fahrt an der Gegen-Endlage begann.
+     */
+    public function CalibrateMark(int $Shutter, bool $Open): string
+    {
+        $shutters = $this->shutters();
+        if (!isset($shutters[$Shutter])) {
+            return 'Rollladen nicht gefunden. Erst Rollläden anlegen und Übernehmen drücken.';
+        }
+        if (!$this->lock()) {
+            return 'Das Modul ist gerade beschäftigt. Bitte noch einmal drücken.';
+        }
+        $shutter = $shutters[$Shutter];
+        $seconds = null;
+        $travelMs = 0;
+        try {
+            $nowMs = $this->nowMs();
+            $runs = $this->runs();
+            $positions = $this->positions();
+            $run = $runs[$Shutter] ?? null;
+            $direction = $Open ? RolladenMotion::UP : RolladenMotion::DOWN;
+            if (is_array($run) && !empty($run['manual']) && (int) $run['direction'] === $direction
+                && isset($run['startPos']) && RolladenMotion::isFullTravelStart($direction, (float) $run['startPos'])) {
+                $travelMs = max(0, $nowMs - (int) $run['startMs']);
+                $seconds = RolladenMotion::stepSecondsFromTravel($travelMs);
+            }
+            $this->stopMotor($shutter);
+            unset($runs[$Shutter]);
+            $this->settle($Shutter, $Open ? 100.0 : 0.0, $runs, $positions);
+        } finally {
+            $this->unlock();
+        }
+
+        $message = sprintf('%s gilt jetzt als %s.', $shutter['name'], $Open ? 'ganz offen' : 'ganz zu');
+        if ($seconds !== null) {
+            if ($this->storeStepSeconds($Shutter, $seconds)) {
+                $message .= sprintf(
+                    ' Gemessen: voller Weg in %s, Laufzeit je Stufe %s. Wert ist gespeichert.',
+                    RolladenMotion::secondsLabel($travelMs),
+                    RolladenMotion::secondsLabel((int) round($seconds * 1000))
+                );
+            } else {
+                $message .= ' Die gemessene Laufzeit konnte nicht gespeichert werden.';
+            }
+        } else {
+            $message .= $Open
+                ? ' Keine Laufzeit abgeleitet. Für die Messung: erst „Jetzt ist es zu“, dann Hoch, bei ganz offen „Jetzt ist es offen“.'
+                : ' Keine Laufzeit abgeleitet. Für die Messung: erst „Jetzt ist es offen“, dann Runter, bei ganz zu „Jetzt ist es zu“.';
+        }
+        $this->SendDebug('Kalibrierung', $message, 0);
+        $this->pushTile();
+        return $message;
+    }
+
+    /** Schreibt die Laufzeit je Stufe des Rollladens $index in die Liste und übernimmt die Konfiguration. */
+    private function storeStepSeconds(int $index, float $seconds): bool
+    {
+        $rows = json_decode($this->ReadPropertyString('Shutters'), true);
+        if (!is_array($rows)) {
+            return false;
+        }
+        $counter = 1;
+        $found = false;
+        foreach ($rows as $key => $row) {
+            if (!is_array($row) || $counter > self::MAX_SHUTTERS) {
+                continue;
+            }
+            if ($counter === $index) {
+                $rows[$key]['StepSeconds'] = $seconds;
+                $found = true;
+                break;
+            }
+            $counter++;
+        }
+        if (!$found) {
+            return false;
+        }
+        $json = (string) json_encode(array_values($rows), JSON_UNESCAPED_UNICODE);
+        IPS_SetProperty($this->InstanceID, 'Shutters', $json);
+        IPS_ApplyChanges($this->InstanceID);
+        try {
+            $this->UpdateFormField('Shutters', 'values', $json);
+        } catch (Throwable $error) {
+            $this->SendDebug(__FUNCTION__, $error->getMessage(), 0);
+        }
+        return true;
+    }
+
     /** Für die Hausanzeige: Name, Laufzeit, Position und Fahrt eines Rollladens als JSON. */
     public function GetShutterInfo(int $Shutter): string
     {
@@ -242,15 +451,39 @@ class Rolladensteuerung extends IPSModuleStrict
         $runs = $this->runs();
         $positions = $this->positions();
         $run = $runs[$index] ?? null;
+        if (is_array($run) && !empty($run['manual'])) {
+            /* Handfahrt aus der Kalibrierung: anhalten, die Position ist danach unbekannt. */
+            $this->stopMotor($shutter);
+            unset($runs[$index], $positions[$index]);
+            $this->SetValue('Motion' . $index, RolladenMotion::IDLE);
+            $this->saveRuns($runs);
+            $this->savePositions($positions);
+            $run = null;
+            if ($target === RolladenMotion::STOP) {
+                $this->scheduleTick($runs);
+                return;
+            }
+        }
+        $known = is_array($run) || array_key_exists($index, $positions);
         $current = is_array($run)
             ? RolladenMotion::estimate($run, $nowMs, $shutter['stepMs'])
             : (float) ($positions[$index] ?? $this->currentValue($index));
 
         if ($target === RolladenMotion::STOP) {
             $this->stopMotor($shutter);
+            if (!$known) {
+                return;
+            }
             unset($runs[$index]);
             $this->settle($index, $current, $runs, $positions);
             return;
+        }
+
+        $next = null;
+        if (!$known) {
+            [$current, $target, $next] = RolladenMotion::reference($target);
+            $this->SendDebug('Fahrt', $shutter['name'] . ': Position unbekannt, Referenzfahrt nach ' . RolladenMotion::label($target)
+                . ($next !== null ? ', danach ' . RolladenMotion::label($next) : ''), 0);
         }
 
         $plan = RolladenMotion::plan($current, $target, $shutter['stepMs'], $shutter['extraMs']);
@@ -275,6 +508,9 @@ class Rolladensteuerung extends IPSModuleStrict
             'startMs' => $nowMs,
             'endMs' => $nowMs + $plan['durationMs'],
         ];
+        if ($next !== null) {
+            $runs[$index]['next'] = $next;
+        }
         $positions[$index] = $current;
         $this->saveRuns($runs);
         $this->savePositions($positions);
@@ -315,10 +551,21 @@ class Rolladensteuerung extends IPSModuleStrict
             $runs = $this->runs();
             $positions = $this->positions();
             $nowMs = $this->nowMs();
+            $follow = [];
             foreach ($runs as $index => $run) {
                 $shutter = $shutters[$index] ?? null;
                 if ($shutter === null) {
                     unset($runs[$index]);
+                    continue;
+                }
+                if (!empty($run['manual'])) {
+                    /* Handfahrt: keine Live-Position; nach der Sicherheitszeit anhalten, Position unbekannt. */
+                    if ((int) $run['endMs'] <= $nowMs + 20) {
+                        $this->stopMotor($shutter);
+                        unset($runs[$index], $positions[$index]);
+                        $this->SetValue('Motion' . $index, RolladenMotion::IDLE);
+                        $this->SendDebug('Kalibrierung', $shutter['name'] . ': Handfahrt nach Sicherheitszeit angehalten, Position unbekannt', 0);
+                    }
                     continue;
                 }
                 if ((int) $run['endMs'] <= $nowMs + 20) {
@@ -327,6 +574,9 @@ class Rolladensteuerung extends IPSModuleStrict
                     $positions[$index] = (float) $run['target'];
                     $this->SetValue('Pos' . $index, (int) $run['target']);
                     $this->SetValue('Motion' . $index, RolladenMotion::IDLE);
+                    if (isset($run['next']) && RolladenMotion::isTarget((int) $run['next'])) {
+                        $follow[$index] = (int) $run['next'];
+                    }
                     continue;
                 }
                 $live = (int) round(RolladenMotion::estimate($run, $nowMs, $shutter['stepMs']));
@@ -337,6 +587,9 @@ class Rolladensteuerung extends IPSModuleStrict
             $this->saveRuns($runs);
             $this->savePositions($positions);
             $this->scheduleTick($runs);
+            foreach ($follow as $index => $next) {
+                $this->moveLocked($index, $shutters[$index], $next);
+            }
         } finally {
             $this->unlock();
         }
@@ -361,7 +614,7 @@ class Rolladensteuerung extends IPSModuleStrict
     /** Strom aus; die Richtung bleibt stehen. @param array<string, mixed> $shutter */
     private function stopMotor(array $shutter): void
     {
-        $this->writeSwitch($shutter['power'], false);
+        $this->writeSwitch($shutter['power'], false, 'Strom');
     }
 
     /**
@@ -376,11 +629,11 @@ class Rolladensteuerung extends IPSModuleStrict
         $directionChange = $current !== $wanted;
         foreach (RolladenMotion::switchSteps($directionChange) as $step) {
             match ($step) {
-                RolladenMotion::OP_POWER_OFF => $this->writeSwitch($shutter['power'], false),
+                RolladenMotion::OP_POWER_OFF => $this->writeSwitch($shutter['power'], false, 'Strom'),
                 RolladenMotion::OP_PAUSE => IPS_Sleep(RolladenMotion::REVERSE_PAUSE_MS),
-                RolladenMotion::OP_DIRECTION => $this->writeSwitch($shutter['direction'], $wanted),
+                RolladenMotion::OP_DIRECTION => $this->writeSwitch($shutter['direction'], $wanted, 'Richtung'),
                 RolladenMotion::OP_SETTLE => IPS_Sleep(RolladenMotion::DIRECTION_SETTLE_MS),
-                RolladenMotion::OP_POWER_ON => $this->writeSwitch($shutter['power'], true),
+                RolladenMotion::OP_POWER_ON => $this->writeSwitch($shutter['power'], true, 'Strom'),
             };
         }
     }
@@ -401,9 +654,10 @@ class Rolladensteuerung extends IPSModuleStrict
         return (bool) GetValue($variableId);
     }
 
-    private function writeSwitch(int $variableId, bool $on): void
+    private function writeSwitch(int $variableId, bool $on, string $role): void
     {
         if ($variableId <= 0 || !IPS_VariableExists($variableId)) {
+            $this->SendDebug('Schalter', $role . ': Variable fehlt', 0);
             return;
         }
         $variable = IPS_GetVariable($variableId);
@@ -415,6 +669,14 @@ class Rolladensteuerung extends IPSModuleStrict
             default => $on ? '1' : '0',
         };
         $hasAction = (int) ($variable['VariableCustomAction'] ?? 0) > 0 || (int) ($variable['VariableAction'] ?? 0) > 0;
+        $this->SendDebug('Schalter', sprintf(
+            '%s %s (#%d %s, %s)',
+            $role,
+            $on ? 'EIN' : 'AUS',
+            $variableId,
+            IPS_GetName($variableId),
+            $hasAction ? 'per Aktion' : 'nur SetValue, Variable hat keine Aktion'
+        ), 0);
         try {
             if ($hasAction) {
                 RequestAction($variableId, $value);
