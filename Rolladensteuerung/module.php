@@ -16,7 +16,7 @@ require_once __DIR__ . '/libs/ShutterAutomatic.php';
 class Rolladensteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 5;
+    private const MODULE_BUILD = 6;
     private const LOCATION_MODULE = '{45E97A63-F870-408A-B259-2933F7EABF74}';
     private const MAX_SHUTTERS = 16;
     private const LIVE_TICK_MS = 1000;

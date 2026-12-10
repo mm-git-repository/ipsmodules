@@ -43,12 +43,6 @@
         return position + ' %';
     }
 
-    function motionText(motion) {
-        if (motion === 1) return 'fährt auf';
-        if (motion === 2) return 'fährt ab';
-        return '';
-    }
-
     function shownPosition(shutter) {
         var motion = shutter.motion | 0;
         var position = Number(shutter.position) || 0;
@@ -98,9 +92,6 @@
         var position = Math.round(Number(shutter.position) || 0);
         var moving = motion !== 0;
         var html = '<div class="rls-card" data-card="' + shutter.index + '">';
-        html += '<div class="rls-card-head"><span class="rls-name">' + esc(shutter.name) + '</span>' +
-            '<span class="rls-state' + (moving ? ' moving' : '') + '" data-state="' + shutter.index + '">' +
-            esc(moving ? motionText(motion) : label(position)) + '</span></div>';
         html += '<div class="rls-body"><div class="rls-window" data-window="' + shutter.index + '">' + windowSvg(shutter) + '</div>';
         html += '<div class="rls-steps">';
         STEPS.forEach(function (step) {
@@ -110,9 +101,7 @@
             html += '<button type="button" class="' + cls + '" data-move="' + step + '" data-shutter="' + shutter.index + '">' + label(step) + '</button>';
         });
         html += '<button type="button" class="rls-step stop" data-stop="' + shutter.index + '"' + (moving ? '' : ' disabled') + '>Stopp</button>';
-        html += '</div></div>';
-        html += '<div class="rls-foot">' + esc(shutter.stepLabel || '') + ' je Stufe' + (shutter.automatic ? ', mit Automatik' : '') + '</div>';
-        html += '</div>';
+        html += '</div></div></div>';
         return html;
     }
 
@@ -121,9 +110,8 @@
         var autoReady = (state.autoMode | 0) !== 0;
         var autoOn = autoReady && state.automatic === true;
         var autoText = autoReady ? 'Automatik ' + (autoOn ? 'an' : 'aus') : 'Keine Automatik';
-        var html = '<div class="rls-head"><div><div class="rls-title">' + esc(state.name || 'Rollläden') + '</div>' +
-            '<div class="rls-sub">' + esc(state.nextEvent || '') + '</div>' +
-            (state.lastEvent ? '<div class="rls-sub">Zuletzt: ' + esc(state.lastEvent) + '</div>' : '') + '</div>' +
+        var html = '<div class="rls-head">' +
+            (state.lastEvent ? '<div class="rls-sub">Zuletzt: ' + esc(state.lastEvent) + '</div>' : '<div></div>') +
             '<button type="button" class="rls-auto' + (autoOn ? ' on' : '') + '" data-auto="1"' + (autoReady ? '' : ' disabled') +
             ' aria-pressed="' + (autoOn ? 'true' : 'false') + '">' + autoText + '</button></div>';
         if (!loaded && !list.length) {
