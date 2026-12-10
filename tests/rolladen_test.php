@@ -80,28 +80,25 @@ check('isTarget 50', RolladenMotion::isTarget(50), true);
 check('isTarget 40', RolladenMotion::isTarget(40), false);
 
 /* Schaltfolge: Richtung nur ohne Strom umschalten */
-check('Start ohne Richtungswechsel', RolladenMotion::switchSteps(false, false), ['power_on']);
-check('Start mit Richtungswechsel', RolladenMotion::switchSteps(false, true), ['direction', 'settle', 'power_on']);
-check('Umkehr im Lauf', RolladenMotion::switchSteps(true, true), ['power_off', 'pause', 'direction', 'settle', 'power_on']);
-foreach ([false, true] as $running) {
-    foreach ([false, true] as $change) {
-        $steps = RolladenMotion::switchSteps($running, $change);
-        check('endet mit Strom an', end($steps), 'power_on');
-        $powerOn = false;
-        $directionSafe = true;
-        foreach ($steps as $step) {
-            if ($step === 'power_on') {
-                $powerOn = true;
-            }
-            if ($step === 'power_off') {
-                $powerOn = false;
-            }
-            if ($step === 'direction' && $powerOn) {
-                $directionSafe = false;
-            }
+check('Start ohne Richtungswechsel', RolladenMotion::switchSteps(false), ['power_on']);
+check('Richtungswechsel immer ohne Strom', RolladenMotion::switchSteps(true), ['power_off', 'pause', 'direction', 'settle', 'power_on']);
+foreach ([false, true] as $change) {
+    $steps = RolladenMotion::switchSteps($change);
+    check('endet mit Strom an', end($steps), 'power_on');
+    $powerOn = false;
+    $directionSafe = true;
+    foreach ($steps as $step) {
+        if ($step === 'power_on') {
+            $powerOn = true;
         }
-        check('Richtung nie unter Strom', $directionSafe, true);
+        if ($step === 'power_off') {
+            $powerOn = false;
+        }
+        if ($step === 'direction' && $powerOn) {
+            $directionSafe = false;
+        }
     }
+    check('Richtung nie unter Strom', $directionSafe, true);
 }
 
 /* Zeitplan */

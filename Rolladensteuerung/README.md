@@ -24,7 +24,7 @@ Die Reihenfolge der Liste bestimmt die Nummer des Rollladens. Wird ein Eintrag m
 - Anhalten: `RLS_Stop($id, n)` bzw. `RLS_Move($id, n, -1)`; alle Rollläden: `RLS_StopAll($id)`.
 - Alle Rollläden: `RLS_MoveAll($id, Position)`.
 
-Die Richtung wird nur ohne Strom umgeschaltet. Läuft der Motor und ist eine andere Richtung nötig, geht zuerst der Strom aus, dann 0,4 s Pause, Richtungsrelais umschalten, 0,2 s Wartezeit und zuletzt der Strom wieder an. Ein Stopp schaltet nur den Strom ab; die Richtung bleibt stehen. Ein neuer Befehl während der Fahrt startet von der geschätzten aktuellen Position aus; ohne Richtungswechsel läuft der Motor einfach weiter. Während der Fahrt aktualisiert das Modul die Position jede Sekunde, damit Kachel und Hausanzeige mitlaufen.
+Die Richtung wird nur ohne Strom umgeschaltet. Vor jedem Richtungswechsel geht daher zuerst der Strom aus, dann 0,4 s Pause, Richtungsrelais umschalten, 0,2 s Wartezeit und zuletzt der Strom wieder an. Beim Übernehmen der Konfiguration schaltet das Modul alle Strom-Schalter aus, außer bei Rollläden, die gerade fahren. Ein Stopp schaltet nur den Strom ab; die Richtung bleibt stehen. Ein neuer Befehl während der Fahrt startet von der geschätzten aktuellen Position aus; ohne Richtungswechsel läuft der Motor einfach weiter. Während der Fahrt aktualisiert das Modul die Position jede Sekunde, damit Kachel und Hausanzeige mitlaufen.
 
 ## Automatik
 

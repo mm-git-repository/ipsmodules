@@ -113,18 +113,18 @@ final class RolladenMotion
     /**
      * Schaltfolge für einen Motor mit Richtungs- und Stromschalter.
      *
-     * Der Richtungsschalter wird nur ohne Strom umgeschaltet. Läuft der Motor, geht erst der Strom aus,
-     * dann folgen Pause, Richtung und Wartezeit, zuletzt der Strom wieder an.
+     * Der Richtungsschalter wird nur ohne Strom umgeschaltet. Ob der Motor gerade läuft, ist nicht
+     * sicher bekannt (z. B. nach einem Neustart), daher geht vor jeder Richtungsänderung immer
+     * erst der Strom aus. Ohne Richtungswechsel läuft der Motor einfach weiter bzw. startet mit Strom.
      *
      * @return list<string>
      */
-    public static function switchSteps(bool $motorRunning, bool $directionChange): array
+    public static function switchSteps(bool $directionChange): array
     {
         if (!$directionChange) {
             return [self::OP_POWER_ON];
         }
-        $steps = $motorRunning ? [self::OP_POWER_OFF, self::OP_PAUSE] : [];
-        return [...$steps, self::OP_DIRECTION, self::OP_SETTLE, self::OP_POWER_ON];
+        return [self::OP_POWER_OFF, self::OP_PAUSE, self::OP_DIRECTION, self::OP_SETTLE, self::OP_POWER_ON];
     }
 
     /** Nächste Stufe für die Anzeige: 37 % wird 25 %, 63 % wird 75 %. */

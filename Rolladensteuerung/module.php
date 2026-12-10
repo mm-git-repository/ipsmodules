@@ -16,7 +16,7 @@ require_once __DIR__ . '/libs/ShutterAutomatic.php';
 class Rolladensteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 2;
+    private const MODULE_BUILD = 3;
     private const LOCATION_MODULE = '{45E97A63-F870-408A-B259-2933F7EABF74}';
     private const MAX_SHUTTERS = 16;
     private const LIVE_TICK_MS = 1000;
@@ -99,7 +99,13 @@ class Rolladensteuerung extends IPSModuleStrict
         if ($this->ReadAttributeInteger('LastCheck') <= 0) {
             $this->WriteAttributeInteger('LastCheck', time());
         }
-        if ($this->runs() !== []) {
+        $runs = $this->runs();
+        foreach ($shutters as $index => $shutter) {
+            if (!isset($runs[$index])) {
+                $this->stopMotor($shutter);
+            }
+        }
+        if ($runs !== []) {
             $this->tick();
         }
         $this->updateNextEvent();
@@ -259,7 +265,7 @@ class Rolladensteuerung extends IPSModuleStrict
 
         $previous = is_array($run) ? (int) $run['direction'] : RolladenMotion::IDLE;
         if ($previous !== $plan['direction']) {
-            $this->startMotor($shutter, $plan['direction'], $previous !== RolladenMotion::IDLE);
+            $this->startMotor($shutter, $plan['direction']);
             $nowMs = $this->nowMs();
         }
         $runs[$index] = [
@@ -363,12 +369,12 @@ class Rolladensteuerung extends IPSModuleStrict
      *
      * @param array<string, mixed> $shutter
      */
-    private function startMotor(array $shutter, int $direction, bool $motorRunning): void
+    private function startMotor(array $shutter, int $direction): void
     {
         $wanted = $this->directionOn($shutter, $direction);
         $current = $this->readSwitch($shutter['direction']);
         $directionChange = $current !== $wanted;
-        foreach (RolladenMotion::switchSteps($motorRunning, $directionChange) as $step) {
+        foreach (RolladenMotion::switchSteps($directionChange) as $step) {
             match ($step) {
                 RolladenMotion::OP_POWER_OFF => $this->writeSwitch($shutter['power'], false),
                 RolladenMotion::OP_PAUSE => IPS_Sleep(RolladenMotion::REVERSE_PAUSE_MS),
