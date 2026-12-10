@@ -1407,6 +1407,10 @@ final class HomeDisplayPanelSchema
                     if ($colorId > 0) {
                         self::assertSwitchable($page, $tile, $colorId, 'Szenen-Farbe');
                     }
+                    $onId = (int) ($step['onVariableId'] ?? 0);
+                    if ($onId > 0) {
+                        self::assertSwitchable($page, $tile, $onId, 'Szenen-Ein');
+                    }
                 }
             }
             return;

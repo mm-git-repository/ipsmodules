@@ -164,6 +164,16 @@
               <label class="switch">Kursiv<input id="p-text-italic" type="checkbox"></label>
               <label class="switch" id="p-text-underline-wrap">Unterstrichen<input id="p-text-underline" type="checkbox"></label>
             </div>
+            <div class="font-row" data-for="scene">
+              <label class="switch">Icon anzeigen<input id="p-scene-show-icon" type="checkbox" checked></label>
+              <label>Symbol Ein <select id="p-scene-iconon"></select></label>
+              <label>Symbol Aus <select id="p-scene-iconoff"></select></label>
+            </div>
+            <div class="font-row" data-for="scene">
+              <label class="switch">Symbol färben<input id="p-scene-icon-colors" type="checkbox"></label>
+              <label>Aus <input id="p-scene-icon-off-color" type="color" value="#1a1a1a"></label>
+              <label>Ein <input id="p-scene-icon-on-color" type="color" value="#ff9f1a"></label>
+            </div>
           </fieldset>
         </div>
         <div data-for="nav">
@@ -235,18 +245,7 @@
         </div>
         <div data-for="scene">
           <div id="p-scene-steps"></div>
-          <button type="button" id="p-scene-add">Lampe hinzufügen</button>
-          <label>Aktions-ID <input id="p-scene-actionid" placeholder="Automatisch (a-Kennung)" maxlength="40" pattern="[A-Za-z0-9_-]*"></label>
-          <label><input id="p-scene-show-icon" type="checkbox" checked> Icon anzeigen</label>
-          <div id="p-scene-icon-toggle">
-            <label>Symbol Ein <select id="p-scene-iconon"></select></label>
-            <label>Symbol Aus <select id="p-scene-iconoff"></select></label>
-            <label class="check"><input id="p-scene-icon-colors" type="checkbox"> Symbol färben</label>
-            <div class="row">
-              <label>Aus <input id="p-scene-icon-off-color" type="color" value="#1a1a1a"></label>
-              <label>Ein <input id="p-scene-icon-on-color" type="color" value="#ff9f1a"></label>
-            </div>
-          </div>
+          <label class="hidden">Aktions-ID <input id="p-scene-actionid" placeholder="Automatisch (a-Kennung)" maxlength="40" pattern="[A-Za-z0-9_-]*"></label>
           <label><input id="p-scene-show-state-text" type="checkbox"> Text Ein/Aus anzeigen</label>
           <label><input id="p-scene-confirm" type="checkbox"> Bestätigung an der Anzeige</label>
           <label>PIN-Schutz
@@ -256,7 +255,7 @@
               <option value="2">PIN 2</option>
             </select>
           </label>
-          <p class="hint">Jede Zeile setzt beim Tippen eine Lampe auf den gewählten Wert. Farbe optional über eine Integer-Variable (Profil HexColor). Die Kachel zeigt Ein, wenn alle Lampen der Szene aktuell dem hinterlegten Wert entsprechen – Icon und Farbe „Ein“ gelten dann.</p>
+          <button type="button" id="p-scene-add">Lampe hinzufügen</button>
         </div>
         <div data-for="weather">
           <label>Temperatur-Variable <span class="pick-row"><input id="p-weather-variable" readonly placeholder="Auswählen"><button type="button" class="pick-var" data-pick="weather">Auswählen</button></span></label>
@@ -510,6 +509,7 @@
         </div>
         </div>
         <div class="row right">
+          <button type="button" id="p-cancel">Abbrechen</button>
           <button type="button" id="p-save">Speichern</button>
         </div>
       </form>

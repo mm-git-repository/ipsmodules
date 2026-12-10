@@ -3172,6 +3172,22 @@ function chosenInk(input) {
   return chosenColor(input, DEFAULT_INK);
 }
 
+/** Szene: Symbol-Auswahl nur bei "Icon anzeigen", die beiden Farben nur bei "Symbol färben". */
+function syncSceneIconControls() {
+  const showIcon = Boolean($("p-scene-show-icon")?.checked);
+  const colors = showIcon && Boolean($("p-scene-icon-colors")?.checked);
+  for (const id of ["p-scene-iconon", "p-scene-iconoff", "p-scene-icon-colors"]) {
+    if ($(id)) $(id).disabled = !showIcon;
+  }
+  for (const id of ["p-scene-icon-off-color", "p-scene-icon-on-color"]) {
+    if ($(id)) $(id).disabled = !colors;
+  }
+}
+
+for (const id of ["p-scene-show-icon", "p-scene-icon-colors"]) {
+  if ($(id)) $(id).addEventListener("change", syncSceneIconControls);
+}
+
 function syncFontProperties(tile) {
   const wrap = $("p-font-wrap");
   if (!wrap) return;
@@ -3372,32 +3388,46 @@ function renderSceneSteps(tile) {
     box.className = "scene-step";
     const lamp = variableById(step.variableId);
     const colorVar = variableById(step.colorVariableId);
+    const onVar = variableById(step.onVariableId);
     const boolLamp = lamp && Number(lamp.type) === 0;
     const on = boolLamp ? step.value !== false && step.value !== 0 && step.value !== "0" : Number(step.value) > 0;
     const brightness = Number(step.value) > 0 ? Number(step.value) : (Number(step.brightness) || 100);
     const valueField = boolLamp
       ? ""
       : `<label data-step="level-wrap" class="${on ? "" : "hidden"}">Helligkeit <input data-step="value" type="number" min="1" max="100" value="${brightness}"></label>`;
-    box.innerHTML = `<label>Lampe <span class="pick-row"><input readonly value="${escapeHtml(variableLabel(lamp))}" placeholder="Auswählen"><button type="button" class="pick-var" data-pick="sceneStep" data-slot="${index}">Auswählen</button></span></label>
-      <label>Zustand <select data-step="power"><option value="off" ${on ? "" : "selected"}>Aus</option><option value="on" ${on ? "selected" : ""}>Ein</option></select></label>
-      ${valueField}
+    box.innerHTML = `<button type="button" class="scene-remove" data-step="remove" title="Lampe entfernen" aria-label="Lampe entfernen">&times;</button>
+      <label class="scene-lamp">Lampe <span class="pick-row"><input readonly value="${escapeHtml(variableLabel(lamp))}" placeholder="Auswählen"><button type="button" class="pick-var" data-pick="sceneStep" data-slot="${index}">Auswählen</button></span></label>
+      <div class="row scene-line">
+        <label>Zustand <select data-step="power"><option value="off" ${on ? "" : "selected"}>Aus</option><option value="on" ${on ? "selected" : ""}>Ein</option></select></label>
+        ${valueField}
+        <label>Verzögerung (ms) <input data-step="delay" type="number" min="0" max="10000" value="${Number(step.delayMs) || 0}"></label>
+        ${boolLamp ? "" : `<label class="switch ${on ? "" : "hidden"}" data-step="on-wrap" title="Für Lampen, die beim Setzen des Werts nicht von selbst angehen: danach zusätzlich Ein an eine Schalt-Variable senden.">Zusätzlich Ein senden<input type="checkbox" data-step="useOn" ${step.onVariableId ? "checked" : ""}></label>`}
+      </div>
+      ${boolLamp ? "" : `<div data-step="on" class="${step.onVariableId && on ? "" : "hidden"}">
+        <label>Schalt-Variable (Ein) <span class="pick-row"><input readonly value="${escapeHtml(variableLabel(onVar))}" placeholder="Auswählen"><button type="button" class="pick-var" data-pick="sceneStepOn" data-slot="${index}">Auswählen</button></span></label>
+      </div>`}
       <label><input type="checkbox" data-step="useColor" ${step.colorVariableId ? "checked" : ""}> Farbe setzen</label>
       <div data-step="color" class="${step.colorVariableId ? "" : "hidden"}">
         <label>Farb-Variable <span class="pick-row"><input readonly value="${escapeHtml(variableLabel(colorVar))}" placeholder="Auswählen"><button type="button" class="pick-var" data-pick="sceneStepColor" data-slot="${index}">Auswählen</button></span></label>
         <label>Farbe <input data-step="colorValue" type="color" value="${step.color || "#ffb547"}"></label>
-      </div>
-      <label>Verzögerung (ms) <input data-step="delay" type="number" min="0" max="10000" value="${Number(step.delayMs) || 0}"></label>
-      <button type="button" data-step="remove">Entfernen</button>`;
+      </div>`;
     box.querySelector("[data-step=power]")?.addEventListener("change", (event) => {
-      box.querySelector("[data-step=level-wrap]")?.classList.toggle("hidden", event.target.value !== "on");
+      const powerOn = event.target.value === "on";
+      box.querySelector("[data-step=level-wrap]")?.classList.toggle("hidden", !powerOn);
+      box.querySelector("[data-step=on-wrap]")?.classList.toggle("hidden", !powerOn);
+      box.querySelector("[data-step=on]")?.classList.toggle("hidden", !powerOn || !box.querySelector("[data-step=useOn]")?.checked);
       applyProperties();
     });
-    box.querySelectorAll("[data-step=value], [data-step=delay], [data-step=colorValue], [data-step=useColor]").forEach((field) => {
+    box.querySelectorAll("[data-step=value], [data-step=delay], [data-step=colorValue], [data-step=useColor], [data-step=useOn]").forEach((field) => {
       field.addEventListener("change", () => applyProperties());
     });
     box.querySelector("[data-step=useColor]").addEventListener("change", (event) => {
       box.querySelector("[data-step=color]").classList.toggle("hidden", !event.target.checked);
       if (!event.target.checked) delete step.colorVariableId;
+    });
+    box.querySelector("[data-step=useOn]")?.addEventListener("change", (event) => {
+      box.querySelector("[data-step=on]").classList.toggle("hidden", !event.target.checked);
+      if (!event.target.checked) delete step.onVariableId;
     });
     box.querySelector("[data-step=remove]").addEventListener("click", () => {
       tile.sceneSteps.splice(index, 1);
@@ -3441,6 +3471,10 @@ function collectSceneSteps() {
     if (useColor && prev.colorVariableId) {
       step.colorVariableId = prev.colorVariableId;
       step.color = row.querySelector("[data-step=colorValue]")?.value || "#ffb547";
+    }
+    const useOn = row.querySelector("[data-step=useOn]")?.checked;
+    if (useOn && !boolLamp && power === "on" && prev.onVariableId) {
+      step.onVariableId = prev.onVariableId;
     }
     const delay = Number(row.querySelector("[data-step=delay]")?.value) || 0;
     if (delay > 0) step.delayMs = delay;
@@ -3598,7 +3632,7 @@ function renderProperties() {
     if ($("p-scene-icon-off-color")) $("p-scene-icon-off-color").value = tile.iconOffColor || "#1a1a1a";
     if ($("p-scene-icon-on-color")) $("p-scene-icon-on-color").value = tile.iconOnColor || "#ff9f1a";
     if ($("p-scene-show-icon")) $("p-scene-show-icon").checked = tile.showIcon !== false;
-    $("p-scene-icon-toggle")?.classList.toggle("hidden", !($("p-scene-show-icon")?.checked));
+    syncSceneIconControls();
     if ($("p-scene-show-state-text")) $("p-scene-show-state-text").checked = tile.showStateText === true;
     if ($("p-scene-actionid")) $("p-scene-actionid").value = tile.actionId || "";
     if ($("p-scene-confirm")) $("p-scene-confirm").checked = Boolean(tile.confirm);
@@ -4147,12 +4181,30 @@ if (displayProfileSelect) {
     if ($("pages-dialog").open) renderPagesDialog();
   });
 }
+/* Änderungen im Kachel-Dialog gelten sofort im Editor. Abbrechen stellt den Stand beim Öffnen wieder her. */
+let tileDialogSnapshot = null;
+let tileDialogCancelled = false;
 bindClick("p-save", () => {
   applyProperties();
   $("tile-dialog")?.close();
 });
+bindClick("p-cancel", () => {
+  const snap = tileDialogSnapshot;
+  const page = currentPage();
+  if (snap && page) {
+    const index = page.tiles.findIndex((tile) => tile.tileId === snap.tile.tileId);
+    if (index >= 0) page.tiles[index] = JSON.parse(JSON.stringify(snap.tile));
+    state.dirty = snap.dirty;
+    updateTitle();
+  }
+  tileDialogCancelled = true;
+  $("tile-dialog")?.close();
+  renderGrid();
+});
 $("tile-dialog")?.addEventListener("close", () => {
-  if (selectedTile()?.kind === "scene") applyProperties();
+  if (!tileDialogCancelled && selectedTile()?.kind === "scene") applyProperties();
+  tileDialogCancelled = false;
+  tileDialogSnapshot = null;
 });
 bindClick("p-scene-add", () => {
   const tile = selectedTile();
@@ -4163,9 +4215,13 @@ bindClick("p-scene-add", () => {
 });
 function openTileDialog(tile) {
   if (!tile) return;
+  const dialog = $("tile-dialog");
+  if (dialog && !dialog.open) {
+    tileDialogSnapshot = { tile: JSON.parse(JSON.stringify(tile)), dirty: state.dirty };
+    tileDialogCancelled = false;
+  }
   state.selected = tile.tileId;
   renderProperties();
-  const dialog = $("tile-dialog");
   if (dialog && !dialog.open) dialog.showModal();
 }
 
@@ -4761,11 +4817,12 @@ function acceptVariablePicker() {
       renderRowEditor(tile);
       renderGrid();
     }
-  } else if (kind === "sceneStep" || kind === "sceneStepColor") {
+  } else if (kind === "sceneStep" || kind === "sceneStepColor" || kind === "sceneStepOn") {
     const tile = selectedTile();
     const index = Number(pickerState.slot);
     if (tile && Array.isArray(tile.sceneSteps) && tile.sceneSteps[index]) {
       if (kind === "sceneStep") tile.sceneSteps[index].variableId = variable.id;
+      else if (kind === "sceneStepOn") tile.sceneSteps[index].onVariableId = variable.id;
       else tile.sceneSteps[index].colorVariableId = variable.id;
       markDirty();
       renderSceneSteps(tile);
@@ -4782,7 +4839,7 @@ function openVariablePicker(kind, slot) {
   const dialog = $("var-picker");
   if (!dialog) return;
   pickerState = { kind, slot };
-  const titles = { variable: "Variable", scene: "Aktions-Variable", weather: "Temperatur", forecast: "Prognose", presence: "Anwesenheit", setpoint: "Sollwert", flowSource: "Messwert", flowConsumer: "Verbraucher", image: "Medien" };
+  const titles = { variable: "Variable", scene: "Aktions-Variable", weather: "Temperatur", forecast: "Prognose", presence: "Anwesenheit", setpoint: "Sollwert", flowSource: "Messwert", flowConsumer: "Verbraucher", image: "Medien", sceneStepOn: "Schalt-Variable (Ein)" };
   $("var-picker-title").textContent = titles[kind] || "Variable auswählen";
   $("var-picker-search").value = "";
   $("var-picker-actions").checked = kind === "scene";

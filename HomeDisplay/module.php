@@ -13,7 +13,7 @@ class HomeDisplay extends IPSModuleStrict
     private const MODULE_ID = '{4E8A1C67-9D32-4B5F-A6E1-0C7B2F94D813}';
     private const LIBRARY_ID = '{078F2CCC-248B-E9F8-37A2-89E15868706B}';
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 36;
+    private const MODULE_BUILD = 37;
     private const SERVICE_RETRY_MS = 5000;
     private const SERVICE_RETRY_MAX = 24;
 
@@ -2279,18 +2279,6 @@ try {
         return;
     }
     $actionId = (int) ($_IPS['actionId'] ?? 0);
-    $current = @GetValue($variableId);
-    if (is_numeric($value) && (float) $value > 0 && is_numeric($current) && (float) $current == 0.0) {
-        $zero = is_int($value) ? 0 : 0.0;
-        $zeroStarted = $actionId > 0 && IPS_ScriptExists($actionId) && IPS_RunScriptEx($actionId, [
-            'VARIABLE' => $variableId,
-            'VALUE' => $zero,
-            'SENDER' => 'RequestAction',
-        ]);
-        if (!$zeroStarted) {
-            RequestAction($variableId, $zero);
-        }
-    }
     $started = $actionId > 0 && IPS_ScriptExists($actionId) && IPS_RunScriptEx($actionId, [
         'VARIABLE' => $variableId,
         'VALUE' => $value,
@@ -2310,6 +2298,19 @@ try {
         ]);
         if (!$colorStarted) {
             RequestAction($colorId, $colorValue);
+        }
+    }
+    $onId = (int) ($_IPS['onVariableId'] ?? 0);
+    if ($onId > 0) {
+        $onValue = json_decode((string) ($_IPS['onValueJson'] ?? 'true'));
+        $onActionId = (int) ($_IPS['onActionId'] ?? 0);
+        $onStarted = $onActionId > 0 && IPS_ScriptExists($onActionId) && IPS_RunScriptEx($onActionId, [
+            'VARIABLE' => $onId,
+            'VALUE' => $onValue,
+            'SENDER' => 'RequestAction',
+        ]);
+        if (!$onStarted) {
+            RequestAction($onId, $onValue);
         }
     }
 } catch (Throwable $error) {
@@ -2389,9 +2390,21 @@ PHP;
                     'colorVariableId' => (int) ($step['colorVariableId'] ?? 0),
                     'colorValue' => (int) ($step['colorValue'] ?? 0),
                     'colorActionId' => 0,
+                    'onVariableId' => 0,
+                    'onValueJson' => 'true',
+                    'onActionId' => 0,
                 ];
                 if ($params['colorVariableId'] > 0 && IPS_VariableExists($params['colorVariableId'])) {
                     $params['colorActionId'] = $this->sceneActionId(IPS_GetVariable($params['colorVariableId']));
+                }
+                // Nur wenn der Haken "Zusätzlich Ein senden" gesetzt ist: nach dem Wert noch Ein an die Schalt-Variable.
+                $onId = (int) ($step['onVariableId'] ?? 0);
+                if ($onId > 0 && IPS_VariableExists($onId)) {
+                    $onVariable = IPS_GetVariable($onId);
+                    $onType = (int) ($onVariable['VariableType'] ?? 0);
+                    $params['onVariableId'] = $onId;
+                    $params['onValueJson'] = json_encode($onType === 1 ? 1 : ($onType === 2 ? 1.0 : true));
+                    $params['onActionId'] = $this->sceneActionId($onVariable);
                 }
                 $launches[] = [$this->sceneRunnerId($slot), $params, $variableId];
             }

@@ -85,6 +85,13 @@ final class HomeDisplayPanelActionGuard
                     $item['colorVariableId'] = $colorId;
                     $item['colorValue'] = hexdec($match[1]);
                 }
+                $onId = (int) ($step['onVariableId'] ?? 0);
+                if ($onId > 0) {
+                    if (!IPS_VariableExists($onId)) {
+                        throw new InvalidArgumentException('Ein-Variable fehlt.');
+                    }
+                    $item['onVariableId'] = $onId;
+                }
                 $resolved[] = $item;
             }
             if ($resolved === []) {
