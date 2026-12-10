@@ -4025,6 +4025,31 @@ static void wake_from_off(lv_event_t *event)
     refresh_now = true;
 }
 
+/* Jeder Wechsel von Licht, Fenster oder Tipp-Wartezeit steht im Protokoll, damit sich die Nachtabschaltung nachvollziehen lässt. */
+static int light_log_state = -1;
+
+static void log_light_state(bool on, bool window, bool held)
+{
+    int state = (on ? 1 : 0) | (window ? 2 : 0) | (held ? 4 : 0);
+    if (state == light_log_state) return;
+    light_log_state = state;
+    int minutes = local_day_seconds() / 60;
+    ESP_LOGI(TAG_UI, "Beleuchtung %s, im Ausschaltfenster %s, Tipp zählt noch %s, Uhr %02d:%02d, Zeitplan %s %02d:%02d bis %02d:%02d, Art %s",
+             on ? "an" : "aus", window ? "ja" : "nein", held ? "ja" : "nein", minutes / 60, minutes % 60,
+             off_schedule_set ? "gesetzt" : "fehlt", off_from_min / 60, off_from_min % 60, off_to_min / 60, off_to_min % 60,
+             off_display ? "Display" : "Hintergrundbeleuchtung");
+}
+
+/* Zustand der Beleuchtung als JSON-Teil für den Gesundheitsbericht an den Dienst. */
+void homedisplay_ui_light_json(char *out, size_t length)
+{
+    int minutes = local_day_seconds() / 60;
+    snprintf(out, length,
+             "\"light\":%d,\"sched\":%d,\"offWin\":%d,\"timeSet\":%d,\"clock\":\"%02d:%02d\",\"offFrom\":\"%02d:%02d\",\"offTo\":\"%02d:%02d\",\"offDisplay\":%d",
+             backlight_on ? 1 : 0, off_schedule_set ? 1 : 0, off_window_now() ? 1 : 0, clock_base > 0 ? 1 : 0,
+             minutes / 60, minutes % 60, off_from_min / 60, off_from_min % 60, off_to_min / 60, off_to_min % 60, off_display ? 1 : 0);
+}
+
 static void apply_backlight(void)
 {
     if (boot_screen_active) {
@@ -4052,6 +4077,7 @@ static void apply_backlight(void)
     if (on && !backlight_on) refresh_now = true;
     backlight_on = on;
     homedisplay_board_backlight(on);
+    log_light_state(on, window, held);
 }
 
 /* ---------- Wortuhr ----------
@@ -4861,7 +4887,11 @@ void homedisplay_ui_apply_config(const char *json)
         off_schedule_set = true;
     }
     cJSON_Delete(root);
-    apply_backlight();
+    /* Die Konfiguration kommt aus der Netzwerkaufgabe. Das Verändern der LVGL-Objekte braucht die Sperre. */
+    if (ui_client_lock()) {
+        apply_backlight();
+        lvgl_port_unlock();
+    }
 }
 
 void homedisplay_ui_apply_state(const char *json)

@@ -3378,6 +3378,17 @@ function variableLabel(variable) {
   return `${variable.path ? variable.path + " / " : ""}${variable.name} (${variable.id})`;
 }
 
+/* Eine Lampe kann Farbe, wenn im selben Gerät (gleiches Elternobjekt) eine HexColor-Variable liegt. */
+function colorCapable(lamp) {
+  if (!lamp || !lamp.parentId) return false;
+  return state.variables.some((item) => item.id !== lamp.id && item.parentId === lamp.parentId && /hexcolor/i.test(String(item.profile || "")));
+}
+
+function setSceneStepUi(step, key, value) {
+  // Nur Bedienzustand: nicht aufzählbar, damit er nicht im Layout gespeichert wird.
+  Object.defineProperty(step, key, { value: Boolean(value), writable: true, configurable: true, enumerable: false });
+}
+
 function renderSceneSteps(tile) {
   const host = $("p-scene-steps");
   if (!host) return;
@@ -3390,6 +3401,9 @@ function renderSceneSteps(tile) {
     const colorVar = variableById(step.colorVariableId);
     const onVar = variableById(step.onVariableId);
     const boolLamp = lamp && Number(lamp.type) === 0;
+    const canColor = colorCapable(lamp);
+    const wantColor = canColor && Boolean(step.colorVariableId || step.uiColor);
+    const wantOn = Boolean(step.onVariableId || step.uiOn);
     const on = boolLamp ? step.value !== false && step.value !== 0 && step.value !== "0" : Number(step.value) > 0;
     const brightness = Number(step.value) > 0 ? Number(step.value) : (Number(step.brightness) || 100);
     const valueField = boolLamp
@@ -3401,13 +3415,13 @@ function renderSceneSteps(tile) {
         <label>Zustand <select data-step="power"><option value="off" ${on ? "" : "selected"}>Aus</option><option value="on" ${on ? "selected" : ""}>Ein</option></select></label>
         ${valueField}
         <label>Verzögerung (ms) <input data-step="delay" type="number" min="0" max="10000" value="${Number(step.delayMs) || 0}"></label>
-        ${boolLamp ? "" : `<label class="switch ${on ? "" : "hidden"}" data-step="on-wrap" title="Für Lampen, die beim Setzen des Werts nicht von selbst angehen: danach zusätzlich Ein an eine Schalt-Variable senden.">Zusätzlich Ein senden<input type="checkbox" data-step="useOn" ${step.onVariableId ? "checked" : ""}></label>`}
+        ${boolLamp ? "" : `<label class="switch ${on ? "" : "hidden"}" data-step="on-wrap" title="Für Lampen, die beim Setzen des Werts nicht von selbst angehen: danach zusätzlich Ein an eine Schalt-Variable senden.">Zusätzlich Ein senden<input type="checkbox" data-step="useOn" ${wantOn ? "checked" : ""}></label>`}
       </div>
-      ${boolLamp ? "" : `<div data-step="on" class="${step.onVariableId && on ? "" : "hidden"}">
+      ${boolLamp ? "" : `<div data-step="on" class="${wantOn && on ? "" : "hidden"}">
         <label>Schalt-Variable (Ein) <span class="pick-row"><input readonly value="${escapeHtml(variableLabel(onVar))}" placeholder="Auswählen"><button type="button" class="pick-var" data-pick="sceneStepOn" data-slot="${index}">Auswählen</button></span></label>
       </div>`}
-      <label><input type="checkbox" data-step="useColor" ${step.colorVariableId ? "checked" : ""}> Farbe setzen</label>
-      <div data-step="color" class="${step.colorVariableId ? "" : "hidden"}">
+      <label title="${canColor ? "" : "Diese Lampe hat im Gerät keine Farb-Variable (HexColor)."}"><input type="checkbox" data-step="useColor" ${wantColor ? "checked" : ""} ${canColor ? "" : "disabled"}> Farbe setzen</label>
+      <div data-step="color" class="${wantColor ? "" : "hidden"}">
         <label>Farb-Variable <span class="pick-row"><input readonly value="${escapeHtml(variableLabel(colorVar))}" placeholder="Auswählen"><button type="button" class="pick-var" data-pick="sceneStepColor" data-slot="${index}">Auswählen</button></span></label>
         <label>Farbe <input data-step="colorValue" type="color" value="${step.color || "#ffb547"}"></label>
       </div>`;
@@ -3449,7 +3463,8 @@ function collectSceneSteps() {
   const steps = rows.map((row, index) => {
     const prev = (tile.sceneSteps || [])[index] || {};
     const valueEl = row.querySelector("[data-step=value]");
-    const useColor = row.querySelector("[data-step=useColor]")?.checked;
+    const colorBox = row.querySelector("[data-step=useColor]");
+    const useColor = Boolean(colorBox?.checked && !colorBox.disabled);
     const step = { variableId: Number(prev.variableId) || 0 };
     const lamp = variableById(step.variableId);
     const boolLamp = lamp && Number(lamp.type) === 0;
@@ -3478,6 +3493,8 @@ function collectSceneSteps() {
     }
     const delay = Number(row.querySelector("[data-step=delay]")?.value) || 0;
     if (delay > 0) step.delayMs = delay;
+    setSceneStepUi(step, "uiColor", useColor);
+    setSceneStepUi(step, "uiOn", useOn);
     return step;
   }).filter((step) => step.variableId > 0);
   tile.sceneSteps = steps;

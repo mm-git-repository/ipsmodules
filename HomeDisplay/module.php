@@ -13,7 +13,7 @@ class HomeDisplay extends IPSModuleStrict
     private const MODULE_ID = '{4E8A1C67-9D32-4B5F-A6E1-0C7B2F94D813}';
     private const LIBRARY_ID = '{078F2CCC-248B-E9F8-37A2-89E15868706B}';
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 37;
+    private const MODULE_BUILD = 39;
     private const SERVICE_RETRY_MS = 5000;
     private const SERVICE_RETRY_MAX = 24;
 
@@ -338,6 +338,7 @@ class HomeDisplay extends IPSModuleStrict
                 'name' => (string) ($object['ObjectName'] ?? ''),
                 'path' => $this->objectPath((int) ($object['ParentID'] ?? 0), $names),
                 'category' => $this->categoryName((int) ($object['ParentID'] ?? 0)),
+                'parentId' => (int) ($object['ParentID'] ?? 0),
                 'profile' => $profile,
                 'type' => $type,
                 'mediaRole' => $mediaRole,
@@ -2673,7 +2674,39 @@ PHP;
         if (!empty($entry['rollback'])) {
             $lines[] = 'Rollback: ' . (string) $entry['rollback'];
         }
+        foreach ($this->offWindowLines($entry) as $line) {
+            $lines[] = $line;
+        }
         return implode("\n", $lines);
+    }
+
+    /**
+     * Ausschaltfenster: Soll laut Ansicht und, sobald die Anzeige es meldet, ihr Ist-Zustand.
+     *
+     * @param array<string, mixed> $entry
+     * @return list<string>
+     */
+    private function offWindowLines(array $entry): array
+    {
+        $lines = [];
+        $behavior = $this->displayBehavior($this->InstanceID);
+        $from = (string) $behavior['backlightOffFrom'];
+        $to = (string) $behavior['backlightOffTo'];
+        $art = (string) $behavior['offMode'] === 'display' ? 'Display aus' : 'Hintergrundbeleuchtung aus';
+        $lines[] = $from === $to
+            ? 'Ausschaltfenster laut Ansicht: keines (gleiche Uhrzeit ' . $from . ')'
+            : 'Ausschaltfenster laut Ansicht: ' . $from . ' bis ' . $to . ', ' . $art . ' (Uhrzeit am Server ' . date('H:i') . ')';
+        if (isset($entry['light'])) {
+            $report = 'An der Anzeige: Beleuchtung ' . ((int) $entry['light'] === 1 ? 'an' : 'aus')
+                . ', Zeitplan ' . ((int) ($entry['sched'] ?? 0) === 1 ? 'angekommen' : 'FEHLT')
+                . ', ' . (string) ($entry['offFrom'] ?? '?') . ' bis ' . (string) ($entry['offTo'] ?? '?')
+                . ', Uhr ' . (string) ($entry['clock'] ?? '?') . ((int) ($entry['timeSet'] ?? 0) === 1 ? '' : ' (Zeit noch nicht gesetzt)')
+                . ', im Fenster ' . ((int) ($entry['offWin'] ?? 0) === 1 ? 'ja' : 'nein');
+            $lines[] = $report;
+        } else {
+            $lines[] = 'An der Anzeige: Zustand der Beleuchtung wird erst ab Programm 0.6.88 gemeldet.';
+        }
+        return $lines;
     }
 
     private function resetReasonLabel(int $reason): string
@@ -3770,7 +3803,7 @@ PHP;
         if (isset($body['firmware'])) {
             $runtime[$key]['firmware'] = (string) $body['firmware'];
         }
-        foreach (['available', 'updateError', 'rollback', 'progress', 'rssi', 'heap', 'minHeap', 'uptime', 'resetReason', 'dataAge', 'frames', 'failures'] as $field) {
+        foreach (['available', 'updateError', 'rollback', 'progress', 'rssi', 'heap', 'minHeap', 'uptime', 'resetReason', 'dataAge', 'frames', 'failures', 'light', 'sched', 'offWin', 'timeSet', 'clock', 'offFrom', 'offTo', 'offDisplay'] as $field) {
             if (array_key_exists($field, $body)) {
                 $runtime[$key][$field] = $body[$field];
             }

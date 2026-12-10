@@ -7,7 +7,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_touch.h"
 
-#define HOMEDISPLAY_FIRMWARE_VERSION "0.6.87"
+#define HOMEDISPLAY_FIRMWARE_VERSION "0.6.88"
 #define HOMEDISPLAY_LCD_H_RES 1024
 #define HOMEDISPLAY_LCD_V_RES 600
 
@@ -42,6 +42,8 @@ bool homedisplay_ui_busy(void);
 bool homedisplay_ui_page_visible(void);
 bool homedisplay_ui_take_refresh(void);
 uint32_t homedisplay_ui_frames(void);
+/* Beleuchtung und Ausschaltfenster als JSON-Teil ohne äußere Klammern. */
+void homedisplay_ui_light_json(char *out, size_t length);
 
 /* Netzwerk */
 void homedisplay_wifi_start(const char *ssid, const char *password);

@@ -1,8 +1,8 @@
 {
-  "version": "0.6.86",
+  "version": "0.6.88",
   "requires": "0.6.78",
-  "sha256": "786744dc70ba275cac4fe140387a7e0fdb83dc1cb9cab0dc95627081261825d0",
-  "signature": "e8mxcC3sghXZyj0kMisYZR4ePUyIyqfBLYoDMYhX2FXedbixarujI+weObwlV3eABeyESsc0v1I3jyUHADj+ByBNp+IrUou/1/bf0txH8xHJIWsadDm4F+oeWIO0XivVagdR1JYm/hi2keIJstj6aJqFAi/kbpQVAk5UC2vkpIk/+aXKToA7fsTvsByhy29HUG3sEDMI7FmuGJxHOBZvOMpCr+gNE6ka/ydR6YTDkUzqqt4LWhZfNHHfAwY+w/jYQIP7XCLgXtKY71oB4xKNDfhSW3oRaa/EWvhssqTfUYLOIBiOiSl9Tys9XOfGOs5x9uz04HLupSBu6XmtnIcd6g==",
-  "size": 2574048,
-  "built": "2026-11-22T08:43:12Z"
+  "sha256": "e40386d1fb9cd62bb4db59c25a351d22684e1e2d83a8d4d0d93bdd5060798ca5",
+  "signature": "ehQuoe+H5mRBxDb+HWYote13wRWO9OP/7+EG1fs0VRyTGNPfV7gA3RSwQ1iSHdvQDljU44zUua21GKUvfWeBKrtqpEBpP4vtyx4nC+gUNO9C+7Roj/jLSFNSQXsofQf9Qkmak0JM2t+zj2I7NGz5P/UVkE4rUFprUVCpiYX2C61krf8a1PC0IQCMFZBacQqYV3hD89tB3+USc8JyG3rRUL1EkP6HerTmszcqjIos0iiarSRSk+OfcUcNxX2npBPOI5tXyi+L0DnINo5tczjqb33hzmWeiQAfV4RPM42GFC/4QdiEdXJDKrAjRM7FtumIXeLJRaV4yiL1n5Qi3stEpA==",
+  "size": 2575088,
+  "built": "2026-12-10T07:24:34Z"
 }

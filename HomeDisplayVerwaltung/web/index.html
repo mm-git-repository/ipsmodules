@@ -143,6 +143,15 @@
           <div class="row">
             <label id="p-own-on-wrap"><input id="p-own-on" type="checkbox"> Farbe Ein <input id="p-on-color" type="color" value="#ffb547"></label>
           </div>
+          <div class="row" data-for="scene">
+            <label>PIN-Schutz
+              <select id="p-scene-pin">
+                <option value="">keiner</option>
+                <option value="1">PIN 1</option>
+                <option value="2">PIN 2</option>
+              </select>
+            </label>
+          </div>
         </fieldset>
         <div id="p-font-wrap">
           <fieldset id="p-title-font" class="font-box">
@@ -244,17 +253,10 @@
           </label>
         </div>
         <div data-for="scene">
-          <div id="p-scene-steps"></div>
           <label class="hidden">Aktions-ID <input id="p-scene-actionid" placeholder="Automatisch (a-Kennung)" maxlength="40" pattern="[A-Za-z0-9_-]*"></label>
           <label><input id="p-scene-show-state-text" type="checkbox"> Text Ein/Aus anzeigen</label>
           <label><input id="p-scene-confirm" type="checkbox"> Bestätigung an der Anzeige</label>
-          <label>PIN-Schutz
-            <select id="p-scene-pin">
-              <option value="">keiner</option>
-              <option value="1">PIN 1</option>
-              <option value="2">PIN 2</option>
-            </select>
-          </label>
+          <div id="p-scene-steps"></div>
           <button type="button" id="p-scene-add">Lampe hinzufügen</button>
         </div>
         <div data-for="weather">

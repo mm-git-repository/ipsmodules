@@ -1383,15 +1383,17 @@ static bool send_queued_action(void)
 
 static void send_health(char *response, size_t length)
 {
-    char body[480];
+    char body[760];
+    char light[200];
+    homedisplay_ui_light_json(light, sizeof(light));
     int64_t uptime = (esp_timer_get_time() - started_at) / 1000000;
     int64_t data_age = last_success_at ? (esp_timer_get_time() - last_success_at) / 1000000 : -1;
     snprintf(body, sizeof(body),
              "{\"firmware\":\"" HOMEDISPLAY_FIRMWARE_VERSION "\",\"available\":\"%s\",\"progress\":%d,\"updateError\":\"%s\",\"rollback\":\"%s\","
-             "\"rssi\":%d,\"heap\":%lu,\"minHeap\":%lu,\"uptime\":%lld,\"resetReason\":%d,\"dataAge\":%lld,\"frames\":%lu,\"failures\":%d}",
+             "\"rssi\":%d,\"heap\":%lu,\"minHeap\":%lu,\"uptime\":%lld,\"resetReason\":%d,\"dataAge\":%lld,\"frames\":%lu,\"failures\":%d,%s}",
              firmware_version, progress, update_error, rollback_reason,
              rssi_now(), (unsigned long) esp_get_free_heap_size(), (unsigned long) esp_get_minimum_free_heap_size(),
-             (long long) uptime, (int) esp_reset_reason(), (long long) data_age, (unsigned long) homedisplay_ui_frames(), failures);
+             (long long) uptime, (int) esp_reset_reason(), (long long) data_age, (unsigned long) homedisplay_ui_frames(), failures, light);
     request("/v1/health", "POST", body, response, length);
 }
 
