@@ -8,7 +8,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.9';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 69;
+    private const MODULE_BUILD = 70;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -3438,6 +3438,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'CustomPageIndex' => self::PIXOO_CUSTOM_PAGE,
         ]);
         $eff = $this->getEffectivePixooBrightness();
+        // Helligkeit vor Bild und Einschalten setzen, sonst blitzt das Bild kurz mit der alten Helligkeit auf.
+        $this->PixooSetBrightness($ip, $eff);
         $this->PixooSendBackground($ip, $this->renderBackgroundFrame($values));
         $this->clearPixooHttpText($ip);
         $this->PixooSendItemList(
