@@ -13,8 +13,7 @@ Steuert die Rollläden eines Raums. Je Rollladen gibt es zwei Schaltausgänge: e
    - Hat eine Variable eine Aktion, schaltet das Modul per `RequestAction`, sonst per `SetValue`.
    - **Laufzeit je Stufe**: Zeit für 25 %, z. B. 2,5 s. Ein voller Lauf von Zu nach Offen dauert dann 10 s.
    - **Nachlauf Endlage**: zusätzliche Zeit, wenn der Rollladen ganz auf oder ganz zu fährt, damit er sicher anschlägt und die Position danach wieder stimmt.
-   - **Automatik**: ob dieser Rollladen der Raum-Automatik folgt.
-3. **Übernehmen**. Je Rollladen entstehen die Variablen **Position** (`Pos1`, `Pos2`, …, Profil `RLS.Position`) und **Fahrt** (`Motion1`, …, Profil `RLS.Motion`).
+3. **Übernehmen**. Je Rollladen entstehen die Variablen **Position** (`Pos1`, `Pos2`, …, Profil `RLS.Position`), **Fahrt** (`Motion1`, …, Profil `RLS.Motion`) und **Automatik** (`Auto1`, …, Schalter, neue Rollläden starten mit Aus). Eine frühere Raum-Variable „Automatik“ entfällt; ihr Stand geht beim Übernehmen auf die neuen Variablen über.
 
 Die Reihenfolge der Liste bestimmt die Nummer des Rollladens. Wird ein Eintrag mittendrin gelöscht, rücken die folgenden nach und übernehmen die Variablen ihres neuen Platzes.
 
@@ -40,7 +39,7 @@ Die Richtung wird nur ohne Strom umgeschaltet. Vor jedem Richtungswechsel geht d
 
 ## Automatik
 
-Je Raum ein Modus, einschaltbar über die Variable **Automatik**:
+Je Raum ein Modus. Ob ein Rollladen ihm folgt, schaltet je Rollladen die Variable **Automatik** (in der Kachel der Schalter **A**):
 
 | Modus | Öffnen | Schließen |
 |-------|--------|-----------|
@@ -55,7 +54,7 @@ Ziel beim Öffnen und Schließen ist jeweils eine der fünf Stufen (z. B. abends
 
 ## Kachel in der Visualisierung
 
-Die Instanz bringt eine eigene HTML-Kachel im Stil der Hausanzeige mit: je Rollladen ein Fensterbild, das die Position zeigt, Tippzonen und Knöpfe für die fünf Stufen, **Stopp** und den Schalter **Automatik**. Die Instanz dazu als Kachel in die Visualisierung aufnehmen (nicht die einzelnen Variablen).
+Die Instanz bringt eine eigene HTML-Kachel im Stil der Hausanzeige mit, ohne Kopfzeile. Je Rollladen gibt es ein Fensterbild, das die Position zeigt, Tippzonen und Knöpfe für die fünf Stufen, darunter **Stopp** und den Schalter **A** (On/Off) für die Automatik dieses Rollladens. Ein Rollladen belegt die halbe Breite der Kachel, zwei stehen nebeneinander, weitere rutschen in die nächste Zeile. Die Instanz dazu als Kachel in die Visualisierung aufnehmen (nicht die einzelnen Variablen). Der Schalter A ist nur aktiv, wenn im Formular ein Automatik-Modus gewählt ist.
 
 ## Hausanzeige
 

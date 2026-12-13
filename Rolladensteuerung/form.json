@@ -58,13 +58,6 @@
                             "width": "150px",
                             "add": 1.5,
                             "edit": { "type": "NumberSpinner", "digits": 1, "minimum": 0, "maximum": 60, "suffix": " s" }
-                        },
-                        {
-                            "caption": "Automatik",
-                            "name": "Automatic",
-                            "width": "100px",
-                            "add": true,
-                            "edit": { "type": "CheckBox" }
                         }
                     ]
                 },
@@ -129,7 +122,7 @@
                 { "type": "NumberSpinner", "name": "LuxDelay", "caption": "Wert muss so lange anliegen", "suffix": " min", "minimum": 0, "maximum": 120 },
                 {
                     "type": "Label",
-                    "caption": "Die Automatik fährt nur Rollläden mit Haken in der Spalte Automatik. Ein- und ausschalten lässt sie sich über die Variable Automatik oder die Kachel."
+                    "caption": "Die Automatik fährt nur Rollläden, bei denen der Schalter A in der Kachel (Variable Name Automatik) eingeschaltet ist. Neue Rollläden starten mit Automatik aus."
                 }
             ]
         }

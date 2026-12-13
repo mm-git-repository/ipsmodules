@@ -101,21 +101,20 @@
             html += '<button type="button" class="' + cls + '" data-move="' + step + '" data-shutter="' + shutter.index + '">' + label(step) + '</button>';
         });
         html += '<button type="button" class="rls-step stop" data-stop="' + shutter.index + '"' + (moving ? '' : ' disabled') + '>Stopp</button>';
+        var autoReady = (state.autoMode | 0) !== 0;
+        var autoOn = autoReady && shutter.automatic === true;
+        html += '<button type="button" class="rls-auto' + (autoOn ? ' on' : '') + '" data-auto="' + shutter.index + '" role="switch" aria-checked="' +
+            (autoOn ? 'true' : 'false') + '" title="Automatik"' + (autoReady ? '' : ' disabled') + '>' +
+            '<span class="rls-auto-a">A</span><span class="rls-auto-state">' + (autoOn ? 'On' : 'Off') + '</span></button>';
         html += '</div></div></div>';
         return html;
     }
 
     function render() {
         var list = Array.isArray(state.shutters) ? state.shutters : [];
-        var autoReady = (state.autoMode | 0) !== 0;
-        var autoOn = autoReady && state.automatic === true;
-        var autoText = autoReady ? 'Automatik ' + (autoOn ? 'an' : 'aus') : 'Keine Automatik';
-        var html = '<div class="rls-head">' +
-            (state.lastEvent ? '<div class="rls-sub">Zuletzt: ' + esc(state.lastEvent) + '</div>' : '<div></div>') +
-            '<button type="button" class="rls-auto' + (autoOn ? ' on' : '') + '" data-auto="1"' + (autoReady ? '' : ' disabled') +
-            ' aria-pressed="' + (autoOn ? 'true' : 'false') + '">' + autoText + '</button></div>';
+        var html = '';
         if (!loaded && !list.length) {
-            root.innerHTML = html + '<div class="rls-empty">Lade …</div><div class="rls-msg"></div>';
+            root.innerHTML = '<div class="rls-empty">Lade …</div><div class="rls-msg"></div>';
             bind();
             return;
         }
@@ -191,19 +190,21 @@
                 stop(parseInt(btn.getAttribute('data-stop'), 10));
             });
         });
-        var auto = root.querySelector('[data-auto]');
-        if (auto) {
-            auto.addEventListener('click', function () {
-                if (auto.disabled) return;
-                var want = state.automatic !== true;
-                state.automatic = want;
+        root.querySelectorAll('[data-auto]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                if (btn.disabled) return;
+                var index = parseInt(btn.getAttribute('data-auto'), 10);
+                var shutter = (state.shutters || []).filter(function (s) { return s.index === index; })[0];
+                if (!shutter) return;
+                var want = shutter.automatic !== true;
+                shutter.automatic = want;
                 render();
-                request('Automatic', want).catch(function (e) {
+                request('Auto' + index, want).catch(function (e) {
                     showError(e);
                     refresh();
                 });
             });
-        }
+        });
         bindZones();
     }
 

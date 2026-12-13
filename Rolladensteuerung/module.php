@@ -16,7 +16,7 @@ require_once __DIR__ . '/libs/ShutterAutomatic.php';
 class Rolladensteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 6;
+    private const MODULE_BUILD = 7;
     private const LOCATION_MODULE = '{45E97A63-F870-408A-B259-2933F7EABF74}';
     private const MAX_SHUTTERS = 16;
     private const LIVE_TICK_MS = 1000;
@@ -48,8 +48,6 @@ class Rolladensteuerung extends IPSModuleStrict
         $this->RegisterTimer('AutoTick', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'AutoTick\', \'\');');
 
         $this->ensureProfiles();
-        $this->RegisterVariableBoolean('Automatic', 'Automatik', '~Switch', 1);
-        $this->EnableAction('Automatic');
         $this->RegisterVariableString('NextEvent', 'Nächste Fahrt', '', 2);
         $this->RegisterVariableString('LastEvent', 'Letzte Fahrt', '', 3);
         $this->RegisterVariableString('ModuleVersion', 'Modulversion', '', 999);
@@ -69,12 +67,21 @@ class Rolladensteuerung extends IPSModuleStrict
         $this->SetValue('ModuleVersion', self::MODULE_VERSION . ' (Build ' . self::MODULE_BUILD . ')');
 
         $shutters = $this->shutters();
+        /* Bis Build 6 gab es eine Automatik-Variable für den ganzen Raum; ihr Stand geht auf die neuen je Rollladen über. */
+        $legacyAutomatic = $this->variableId('Automatic') > 0 && (bool) $this->GetValue('Automatic');
         foreach ($shutters as $index => $shutter) {
             $this->MaintainVariable('Pos' . $index, $shutter['name'], VARIABLETYPE_INTEGER, 'RLS.Position', $index * 10, true);
             $this->EnableAction('Pos' . $index);
             $this->MaintainVariable('Motion' . $index, $shutter['name'] . ' Fahrt', VARIABLETYPE_INTEGER, 'RLS.Motion', $index * 10 + 1, true);
+            $autoExisted = $this->variableId('Auto' . $index) > 0;
+            $this->MaintainVariable('Auto' . $index, $shutter['name'] . ' Automatik', VARIABLETYPE_BOOLEAN, '~Switch', $index * 10 + 2, true);
+            $this->EnableAction('Auto' . $index);
+            if (!$autoExisted) {
+                $this->SetValue('Auto' . $index, $legacyAutomatic);
+            }
             $this->renameVariable('Pos' . $index, $shutter['name']);
             $this->renameVariable('Motion' . $index, $shutter['name'] . ' Fahrt');
+            $this->renameVariable('Auto' . $index, $shutter['name'] . ' Automatik');
         }
         for ($index = count($shutters) + 1; $index <= self::MAX_SHUTTERS; $index++) {
             if ($this->variableId('Pos' . $index) > 0) {
@@ -83,6 +90,12 @@ class Rolladensteuerung extends IPSModuleStrict
             if ($this->variableId('Motion' . $index) > 0) {
                 $this->MaintainVariable('Motion' . $index, '', VARIABLETYPE_INTEGER, '', 0, false);
             }
+            if ($this->variableId('Auto' . $index) > 0) {
+                $this->MaintainVariable('Auto' . $index, '', VARIABLETYPE_BOOLEAN, '', 0, false);
+            }
+        }
+        if ($this->variableId('Automatic') > 0) {
+            $this->UnregisterVariable('Automatic');
         }
 
         if ($shutters === []) {
@@ -99,9 +112,11 @@ class Rolladensteuerung extends IPSModuleStrict
                 $this->UnregisterMessage($senderId, $message);
             }
         }
-        $automaticId = $this->variableId('Automatic');
-        if ($automaticId > 0) {
-            $this->RegisterMessage($automaticId, VM_UPDATE);
+        foreach (array_keys($shutters) as $index) {
+            $autoId = $this->variableId('Auto' . $index);
+            if ($autoId > 0) {
+                $this->RegisterMessage($autoId, VM_UPDATE);
+            }
         }
 
         $mode = $this->ReadPropertyInteger('AutoMode');
@@ -124,7 +139,11 @@ class Rolladensteuerung extends IPSModuleStrict
 
     public function MessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data): void
     {
-        if ($Message === VM_UPDATE && $SenderID === $this->variableId('Automatic')) {
+        if ($Message !== VM_UPDATE || !IPS_ObjectExists($SenderID)) {
+            return;
+        }
+        $object = IPS_GetObject($SenderID);
+        if ((int) $object['ParentID'] === $this->InstanceID && preg_match('/^Auto\d+$/', (string) $object['ObjectIdent']) === 1) {
             $this->updateNextEvent();
             $this->pushTile();
         }
@@ -172,13 +191,17 @@ class Rolladensteuerung extends IPSModuleStrict
             $this->Move((int) $match[1], (int) $Value);
             return;
         }
+        if (preg_match('/^Auto(\d+)$/', $Ident, $match) === 1) {
+            if ($this->variableId($Ident) <= 0) {
+                throw new Exception('Unbekannter Rollladen: ' . $Ident);
+            }
+            $this->SetValue($Ident, $this->flag($Value));
+            $this->WriteAttributeInteger('LastCheck', time());
+            $this->updateNextEvent();
+            $this->pushTile();
+            return;
+        }
         switch ($Ident) {
-            case 'Automatic':
-                $this->SetValue('Automatic', $this->flag($Value));
-                $this->WriteAttributeInteger('LastCheck', time());
-                $this->updateNextEvent();
-                $this->pushTile();
-                return;
             case 'Refresh':
                 /* Die Kachel fragt nach dem Laden den aktuellen Stand ab; das HTML der Kachel kann älter sein. */
                 $this->updateNextEvent();
@@ -722,7 +745,7 @@ class Rolladensteuerung extends IPSModuleStrict
         $now = time();
         $lastCheck = max($this->ReadAttributeInteger('LastCheck'), $now - self::CATCH_UP_SEC);
         $this->WriteAttributeInteger('LastCheck', $now);
-        if ($mode === RolladenAutomatic::MODE_OFF || !$this->GetValue('Automatic')) {
+        if ($mode === RolladenAutomatic::MODE_OFF || !$this->anyAutomatic()) {
             $this->updateNextEvent();
             return;
         }
@@ -757,7 +780,7 @@ class Rolladensteuerung extends IPSModuleStrict
         }
         $moved = 0;
         foreach ($this->shutters() as $index => $shutter) {
-            if ($shutter['automatic'] && $this->Move($index, $position)) {
+            if ($this->autoEnabled($index) && $this->Move($index, $position)) {
                 $moved++;
             }
         }
@@ -841,14 +864,30 @@ class Rolladensteuerung extends IPSModuleStrict
         $now = time();
         $config = $this->autoConfig();
         $schedule = RolladenAutomatic::schedule($config, $now, $this->sunTimes($now));
-        $text = RolladenAutomatic::describe($config, (bool) $this->GetValue('Automatic'), $schedule, $now);
+        $text = RolladenAutomatic::describe($config, $this->anyAutomatic(), $schedule, $now);
         if ((string) $this->GetValue('NextEvent') !== $text) {
             $this->SetValue('NextEvent', $text);
             $this->pushTile();
         }
     }
 
-    /** @return array<int, array{name: string, power: int, direction: int, directionOnIsUp: bool, stepMs: int, extraMs: int, automatic: bool}> */
+    /** Automatik des Rollladens $index ein (Variable „Automatik“, in der Kachel der Schalter A). */
+    private function autoEnabled(int $index): bool
+    {
+        return $this->variableId('Auto' . $index) > 0 && (bool) $this->GetValue('Auto' . $index);
+    }
+
+    private function anyAutomatic(): bool
+    {
+        foreach (array_keys($this->shutters()) as $index) {
+            if ($this->autoEnabled($index)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return array<int, array{name: string, power: int, direction: int, directionOnIsUp: bool, stepMs: int, extraMs: int}> */
     private function shutters(): array
     {
         $rows = json_decode($this->ReadPropertyString('Shutters'), true);
@@ -869,7 +908,6 @@ class Rolladensteuerung extends IPSModuleStrict
                 'directionOnIsUp' => !array_key_exists('DirectionOnIsUp', $row) || (bool) $row['DirectionOnIsUp'],
                 'stepMs' => RolladenMotion::stepMs((float) ($row['StepSeconds'] ?? 2.5)),
                 'extraMs' => RolladenMotion::extraMs((float) ($row['EndExtraSeconds'] ?? 1.5)),
-                'automatic' => !array_key_exists('Automatic', $row) || (bool) $row['Automatic'],
             ];
             $index++;
         }
@@ -903,7 +941,6 @@ class Rolladensteuerung extends IPSModuleStrict
             'name' => IPS_GetName($this->InstanceID),
             'instanceId' => $this->InstanceID,
             'autoMode' => $this->ReadPropertyInteger('AutoMode'),
-            'automatic' => (bool) $this->GetValue('Automatic'),
             'nextEvent' => (string) $this->GetValue('NextEvent'),
             'lastEvent' => (string) $this->GetValue('LastEvent'),
             'shutters' => $list,
@@ -925,7 +962,7 @@ class Rolladensteuerung extends IPSModuleStrict
             'target' => is_array($run) ? (int) $run['target'] : null,
             'stepMs' => $shutter['stepMs'],
             'stepLabel' => RolladenMotion::secondsLabel($shutter['stepMs']),
-            'automatic' => $shutter['automatic'],
+            'automatic' => $this->autoEnabled($index),
         ];
     }
 
