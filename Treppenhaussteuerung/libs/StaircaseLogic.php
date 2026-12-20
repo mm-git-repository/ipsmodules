@@ -83,6 +83,22 @@ final class StaircaseLogic
         return self::TRIGGER_KEEP;
     }
 
+    /**
+     * Einschalten verlangt alle Bedingungen. Läuft das Licht schon, reicht die Automatik:
+     * das eigene Licht hebt oft den Lux-Wert über das Fenster.
+     */
+    public static function mayTrigger(bool $timerRunning, bool $automatic, bool $conditionsMet): bool
+    {
+        return $timerRunning ? $automatic : $conditionsMet;
+    }
+
+    /** Melder steht weiter auf Bewegung, ohne neue Nachricht: Neustart, sobald die Restzeit unter der Schwelle liegt. */
+    public static function motionHold(bool $motionActive, bool $timerRunning, int $remainingSec, int $retriggerBelowSec): bool
+    {
+        return $motionActive && $timerRunning
+            && self::triggerAction(true, $remainingSec, $retriggerBelowSec) === self::TRIGGER_RETRIGGER;
+    }
+
     public static function endAtAfterTrigger(int $nowMs, int $durationSec): int
     {
         return $nowMs + max(0, $durationSec) * 1000;

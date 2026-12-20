@@ -14,7 +14,7 @@ require_once __DIR__ . '/libs/StaircaseLogic.php';
 class Treppenhaussteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 3;
+    private const MODULE_BUILD = 4;
     private const MAX_OUTPUTS = 8;
     private const MAX_TRIGGERS = 8;
     private const TICK_MS = 1000;
@@ -89,6 +89,7 @@ class Treppenhaussteuerung extends IPSModuleStrict
         if ($Message !== VM_UPDATE || !IPS_ObjectExists($SenderID)) {
             return;
         }
+        $this->SendDebug('Nachricht', IPS_GetName($SenderID) . ' (' . $SenderID . ') = ' . var_export($Data[0] ?? null, true), 0);
         $value = (bool) ($Data[0] ?? false);
         /* Ohne Änderung kein Auslöser: so löst ein Schalter nur bei der steigenden Flanke aus. */
         $changed = (bool) ($Data[1] ?? true);
@@ -170,13 +171,13 @@ class Treppenhaussteuerung extends IPSModuleStrict
             $this->SendDebug('Auslöser', $source . ': ignoriert, Dauerlicht ist an', 0);
             return;
         }
-        if (!$this->conditionsMet()) {
-            $this->SendDebug('Auslöser', $source . ': ignoriert, Bedingungen nicht erfüllt', 0);
-            return;
-        }
         $now = $this->nowMs();
         $endAt = $this->endAt();
         $timerRunning = $endAt > $now;
+        if (!StaircaseLogic::mayTrigger($timerRunning, $this->automatic(), $this->conditionsMet())) {
+            $this->SendDebug('Auslöser', $source . ': ignoriert, ' . $this->conditionsReason(), 0);
+            return;
+        }
         $action = StaircaseLogic::triggerAction(
             $timerRunning,
             StaircaseLogic::remaining($endAt, $now),
@@ -249,6 +250,13 @@ class Treppenhaussteuerung extends IPSModuleStrict
             $this->saveEndAt(0);
         }
         $permanent = $this->permanent();
+        $retriggerBelow = $this->ReadPropertyInteger('RetriggerBelowSec');
+        if ($endAt > 0 && !$permanent && $this->automatic()
+            && StaircaseLogic::motionHold($this->motionActive(), true, StaircaseLogic::remaining($endAt, $now), $retriggerBelow)) {
+            $endAt = StaircaseLogic::endAtAfterTrigger($now, $this->ReadPropertyInteger('DurationSec'));
+            $this->saveEndAt($endAt);
+            $this->SendDebug('Auslöser', 'Bewegung hält an: Neustart', 0);
+        }
         $timerRunning = $endAt > 0;
         $warnBefore = max(0, $this->ReadPropertyInteger('WarnBeforeSec'));
         $blinkMs = max(StaircaseLogic::MIN_BLINK_MS, $this->ReadPropertyInteger('WarnBlinkMs'));
@@ -388,6 +396,40 @@ class Treppenhaussteuerung extends IPSModuleStrict
             $this->ReadPropertyFloat('LuxMin'),
             $this->ReadPropertyFloat('LuxMax')
         );
+    }
+
+    /** Grund, warum ein Auslöser nicht wirkt, für das Debug-Fenster. */
+    private function conditionsReason(): string
+    {
+        if (!$this->automatic()) {
+            return 'Automatik ist aus';
+        }
+        if ($this->luxVariableId() > 0) {
+            $lux = $this->luxValue();
+            if ($lux === null) {
+                return 'Lux-Sensor ohne Wert';
+            }
+
+            return sprintf(
+                'Lux %s außerhalb %s bis %s',
+                round($lux, 1),
+                round($this->ReadPropertyFloat('LuxMin'), 1),
+                round($this->ReadPropertyFloat('LuxMax'), 1)
+            );
+        }
+
+        return 'Bedingungen nicht erfüllt';
+    }
+
+    private function motionActive(): bool
+    {
+        foreach ($this->triggerVariables('MotionTriggers') as $id) {
+            if ((bool) GetValue($id)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function automatic(): bool

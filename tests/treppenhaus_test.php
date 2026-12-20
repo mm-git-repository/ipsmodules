@@ -104,6 +104,19 @@ $mix = [$switch, $dim];
 $values = array_map(fn (array $o) => $S::outputValue($o, StaircaseLogic::STATE_PERMANENT, true, 20), $mix);
 check('gemischt Dauerlicht', $values, [true, 70]);
 
+/* Auslöser: Einschalten braucht alle Bedingungen, Nachtriggern nur die Automatik */
+check('Einschalten mit Bedingungen', $S::mayTrigger(false, true, true), true);
+check('Einschalten ohne Lux-Bedingung', $S::mayTrigger(false, true, false), false);
+check('Nachtriggern trotz Lux außerhalb', $S::mayTrigger(true, true, false), true);
+check('Nachtriggern ohne Automatik', $S::mayTrigger(true, false, false), false);
+
+/* Anhaltende Bewegung ohne neue Nachricht */
+check('Halten unter Schwelle', $S::motionHold(true, true, 20, 30), true);
+check('Halten über Schwelle', $S::motionHold(true, true, 60, 30), false);
+check('Halten ohne Bewegung', $S::motionHold(false, true, 20, 30), false);
+check('Halten bei aus', $S::motionHold(true, false, 0, 30), false);
+check('Halten bei Schwelle 0', $S::motionHold(true, true, 1, 0), false);
+
 /* Schreibskript: ein Thread je Ausgang, Rückfall auf SetValue */
 check('Skript Schalter an', $S::writeScript(12345, true), 'try { RequestAction(12345, true); } catch (Throwable $e) { SetValue(12345, true); }');
 check('Skript Schalter aus', $S::writeScript(7, false), 'try { RequestAction(7, false); } catch (Throwable $e) { SetValue(7, false); }');
