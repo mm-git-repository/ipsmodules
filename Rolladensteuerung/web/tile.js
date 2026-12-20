@@ -5,8 +5,11 @@
     var root = document.getElementById('rls-tile-root');
     if (!root) return;
     var STEPS = [100, 75, 50, 25, 0];
-    var GLASS_TOP = 16;
+    /* Zeichenfläche 84 × 148: Rollladenkasten oben, darunter die Scheibe, kein Außenrahmen. */
+    var GLASS_W = 84;
+    var GLASS_TOP = 12;
     var GLASS_HEIGHT = 136;
+    var VIEW_H = GLASS_TOP + GLASS_HEIGHT;
     /* Laufende Fahrten: Startzeit im Browser, damit das Bild zwischen den Meldungen weiterläuft. */
     var motionStart = {};
     var animating = false;
@@ -58,7 +61,8 @@
     function slats(cover) {
         var html = '';
         for (var y = GLASS_TOP + cover - 6; y > GLASS_TOP; y -= 6) {
-            html += '<line x1="10" x2="90" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="#2b3a4e" stroke-width="1"/>';
+            html += '<line x1="2" x2="' + (GLASS_W - 2) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) +
+                '" stroke="#2b3a4e" stroke-width="1" vector-effect="non-scaling-stroke"/>';
         }
         return html;
     }
@@ -69,20 +73,22 @@
         var zones = '';
         STEPS.forEach(function (step, i) {
             var h = GLASS_HEIGHT / STEPS.length;
-            zones += '<rect class="rls-zone" data-move="' + step + '" data-shutter="' + shutter.index + '" x="8" y="' +
-                (GLASS_TOP + i * h).toFixed(1) + '" width="84" height="' + h.toFixed(1) + '"><title>' + label(step) + '</title></rect>';
+            zones += '<rect class="rls-zone" data-move="' + step + '" data-shutter="' + shutter.index + '" x="0" y="' +
+                (GLASS_TOP + i * h).toFixed(1) + '" width="' + GLASS_W + '" height="' + h.toFixed(1) + '"><title>' + label(step) + '</title></rect>';
         });
-        return '<svg viewBox="0 0 100 160" role="img" aria-label="' + esc(shutter.name + ' ' + label(Math.round(position))) + '">' +
+        var line = ' stroke="#e7eef7" stroke-width="3" vector-effect="non-scaling-stroke"/>';
+        /* preserveAspectRatio="none": die Scheibe füllt die Höhe der Buttons, die Linien behalten ihre Stärke. */
+        return '<svg viewBox="0 0 ' + GLASS_W + ' ' + VIEW_H + '" preserveAspectRatio="none" role="img" aria-label="' +
+            esc(shutter.name + ' ' + label(Math.round(position))) + '">' +
             '<defs><linearGradient id="rls-sky-' + shutter.index + '" x1="0" y1="0" x2="0" y2="1">' +
             '<stop offset="0" stop-color="#6fb3ff"/><stop offset="1" stop-color="#cfe8ff"/></linearGradient></defs>' +
-            '<rect x="2" y="2" width="96" height="156" rx="4" fill="#0b1626" stroke="#4b6584" stroke-width="2"/>' +
-            '<rect x="8" y="' + GLASS_TOP + '" width="84" height="' + GLASS_HEIGHT + '" fill="url(#rls-sky-' + shutter.index + ')"/>' +
-            '<line x1="50" x2="50" y1="' + GLASS_TOP + '" y2="' + (GLASS_TOP + GLASS_HEIGHT) + '" stroke="#e7eef7" stroke-width="2"/>' +
-            '<line x1="8" x2="92" y1="84" y2="84" stroke="#e7eef7" stroke-width="2"/>' +
-            '<rect x="8" y="' + GLASS_TOP + '" width="84" height="' + cover.toFixed(1) + '" fill="#8796a8"/>' +
+            '<rect x="0" y="' + GLASS_TOP + '" width="' + GLASS_W + '" height="' + GLASS_HEIGHT + '" fill="url(#rls-sky-' + shutter.index + ')"/>' +
+            '<line x1="' + GLASS_W / 2 + '" x2="' + GLASS_W / 2 + '" y1="' + GLASS_TOP + '" y2="' + VIEW_H + '"' + line +
+            '<line x1="0" x2="' + GLASS_W + '" y1="' + (GLASS_TOP + GLASS_HEIGHT / 2) + '" y2="' + (GLASS_TOP + GLASS_HEIGHT / 2) + '"' + line +
+            '<rect x="0" y="' + GLASS_TOP + '" width="' + GLASS_W + '" height="' + cover.toFixed(1) + '" fill="#8796a8"/>' +
             slats(cover) +
-            '<rect x="6" y="' + (GLASS_TOP + cover - 3).toFixed(1) + '" width="88" height="4" rx="1" fill="#5d6b7d"/>' +
-            '<rect x="4" y="4" width="92" height="12" rx="2" fill="#26374d"/>' +
+            '<rect x="0" y="' + (GLASS_TOP + cover - 4).toFixed(1) + '" width="' + GLASS_W + '" height="4" fill="#5d6b7d"/>' +
+            '<rect x="0" y="0" width="' + GLASS_W + '" height="' + GLASS_TOP + '" fill="#26374d"/>' +
             zones +
             '</svg>';
     }
