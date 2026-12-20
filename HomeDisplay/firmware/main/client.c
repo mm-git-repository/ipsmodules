@@ -417,9 +417,12 @@ static bool maintenance_open(void)
     return hour >= maintenance_from || hour < maintenance_to;
 }
 
+/* Mindest-WLAN-Stärke (dBm) für eine Aktualisierung. Darunter wird der Download zurückgestellt. */
+#define UPDATE_MIN_RSSI (-90)
+
 static bool link_ok(void)
 {
-    return rssi_now() >= -80 && esp_get_free_heap_size() > 80000;
+    return rssi_now() >= UPDATE_MIN_RSSI && esp_get_free_heap_size() > 80000;
 }
 
 static void remember_time(cJSON *root)
@@ -1225,8 +1228,8 @@ static void update_note(char *out, size_t length)
         snprintf(reason, sizeof(reason), "Wartet: automatische Aktualisierung ist aus");
     } else if (!forced && !maintenance_open()) {
         snprintf(reason, sizeof(reason), "Wartet auf das Wartungsfenster (%d bis %d Uhr)", maintenance_from, maintenance_to);
-    } else if (rssi < -80) {
-        snprintf(reason, sizeof(reason), "Wartet: WLAN zu schwach (%d dBm, noetig -80)", rssi);
+    } else if (rssi < UPDATE_MIN_RSSI) {
+        snprintf(reason, sizeof(reason), "Wartet: WLAN zu schwach (%d dBm, noetig %d)", rssi, UPDATE_MIN_RSSI);
     } else if (esp_get_free_heap_size() <= 80000) {
         snprintf(reason, sizeof(reason), "Wartet: zu wenig freier Speicher");
     } else {
@@ -1465,7 +1468,7 @@ static void maybe_update(void)
     }
     if (homedisplay_ui_busy() || !link_ok()) {
         int rssi = rssi_now();
-        if (rssi < -80) {
+        if (rssi < UPDATE_MIN_RSSI) {
             snprintf(update_error, sizeof(update_error), "Zurückgestellt: WLAN zu schwach (%d dBm)", rssi);
         } else if (esp_get_free_heap_size() <= 80000) {
             snprintf(update_error, sizeof(update_error), "Zurückgestellt: zu wenig freier Speicher");

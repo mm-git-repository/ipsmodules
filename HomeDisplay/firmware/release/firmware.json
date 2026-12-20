@@ -1,8 +1,8 @@
 {
-  "version": "0.6.91",
+  "version": "0.6.92",
   "requires": "0.6.78",
-  "sha256": "7c4c453c3521f43dce1d4d129c690bfd11b9536c60988eca17bc2ada148a15b6",
-  "signature": "jls4mA7VHx7n/t4n8BdD9kvKxNMpzODNjYy++xB7cX1j1t/vCUxp7BMmIaovEYbu+1y2ecTo196rQUUrTnCw7w5GZkz1eQf90pLaXL/tKBVdX+MfNAEG+sL6Z3DeOIvfncxe01TZpLOuLTfsk8DUMHv3MdwmBvIgvAJ275mSCFCfGD/DO6/Z1BjlU6BpaaPh7DGl78WewGBf5q9ePTCdyyVenDsVJLOs8BtwxEFn0XSkAmppx61jZKt5dJYBCMGOk04MGKWsmxuVoIPf/xcp/9QLMmgFDbEX69zy3of9rTO4e99NyymE5ngk8SyuUYCuWLTIdUbOjdxK4y1lWeJ1jA==",
-  "size": 2581056,
-  "built": "2026-12-20T15:33:29Z"
+  "sha256": "01a39b025b84c31f51f800ad01d4a37bda605a007cf99cacf08215bcdc5644a1",
+  "signature": "ERjLH/mQ2xQ8Nk7T356ZZmgHbH99A8SXeFzSX4mPRUfVWomrvKPIk0KiparKVlhyReWIInViNhSQbe7UiQK7zfupIXCqlbJvXKgrocygez+TIPPYgA+NTOalMWSSd6/zvJTnjBN370DDpneOu73o8B8Z17SqwSbAvdXXyFa5z6Qqipxu3X6QsD5Y6CTLjycnloUDziVfPESB5eRna19rdXBk9PYVsRksNG5AcyT0utqiYBA6Sw+6qjF50OhMIYHLetVjtEBkA7pfQtQNv4YMAMeH5UUjyQ+CKJJupmrhMdXjgqaEnGfQuVxCJznm2l1rmXnDNai/+/pq0WTjBXeItg==",
+  "size": 2581040,
+  "built": "2026-12-20T15:36:29Z"
 }
