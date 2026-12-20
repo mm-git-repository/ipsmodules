@@ -5,7 +5,9 @@
 #include <stdint.h>
 
 /* JPEG aus dem Speicher nach RGB565 dekodieren (TJpgDec aus LVGL, kein Dateizugriff).
- * Nur vom Client-Task aufrufen, der Arbeitspuffer ist gemeinsam. */
+ * Mutex wird beim Start durch homedisplay_jpeg_init() angelegt. */
+
+void homedisplay_jpeg_init(void);
 
 /* Liest Breite und Höhe. Wählt die kleinste Verkleinerung (0 bis 3), bei der w*h höchstens max_px ist.
  * Liefert 0 bei Erfolg, sonst den TJpgDec-Fehlercode (3 = Speicher, 8 = progressiv oder nicht unterstützt). */

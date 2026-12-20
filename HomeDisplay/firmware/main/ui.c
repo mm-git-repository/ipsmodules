@@ -390,8 +390,8 @@ static int tile_count;
 static value_rule_t value_rule_pool[VALUE_RULE_POOL];
 static int value_rule_used;
 
-/* Kamerabilder liegen im Speicher, nicht im Flash. Zwei RGB565-Flächen je Kachel:
- * eine wird gezeigt, die andere wird dekodiert. Das letzte Bild bleibt beim Seitenwechsel erhalten. */
+/* Kamerabilder liegen im Speicher, nicht im Flash. Zwei RGB565-Flächen je sichtbarer Kachel:
+ * eine wird gezeigt, die andere wird dekodiert. Beim Seitenwechsel werden nicht mehr sichtbare Plätze freigegeben. */
 #define CAMERA_SLOTS 3
 #define CAMERA_MAX_PX (1024 * 600)
 typedef struct {
@@ -400,11 +400,17 @@ typedef struct {
     size_t cap_px[2];
     lv_img_dsc_t dsc[2];
     int shown;
+    int decoding_side;
+    bool release_pending;
 } camera_slot_t;
 static camera_slot_t camera_slots[CAMERA_SLOTS];
 static int page_index;
+static int pending_page_index = -1;
+static bool page_switch_scheduled;
 static char persisted_page_id[24];
 static bool persisted_page_loaded;
+static volatile bool persisted_page_dirty;
+static int64_t persisted_page_changed_at;
 
 static void ensure_persisted_page(void)
 {
@@ -418,7 +424,24 @@ static void store_page_id(const char *id)
     if (!id) id = "";
     if (strcmp(persisted_page_id, id) == 0) return;
     snprintf(persisted_page_id, sizeof(persisted_page_id), "%s", id);
-    homedisplay_nvs_set("page", persisted_page_id);
+    persisted_page_changed_at = esp_timer_get_time();
+    persisted_page_dirty = true;
+}
+
+void homedisplay_ui_flush_persisted(void)
+{
+    if (!persisted_page_dirty) return;
+    if (esp_timer_get_time() - persisted_page_changed_at < 2000000LL) return;
+    char copy[24];
+    if (!ui_client_lock()) return;
+    if (!persisted_page_dirty) {
+        lvgl_port_unlock();
+        return;
+    }
+    snprintf(copy, sizeof(copy), "%s", persisted_page_id);
+    persisted_page_dirty = false;
+    lvgl_port_unlock();
+    homedisplay_nvs_set("page", copy);
 }
 static int columns = 2;
 static int idle_mode;
@@ -1360,6 +1383,7 @@ static void dismiss_idle(lv_event_t *event)
     note_touch();
     if (idle_active) {
         set_idle_visible(false);
+        apply_backlight();
         refresh_now = true;
     }
 }
@@ -1403,11 +1427,38 @@ static void update_analog_hands(int hour, int minute)
 
 static void show_page(int index);
 
+/* Seitenwechsel nach dem Touch-Event ausführen, damit lv_obj_clean() kein aktives Event-Ziel löscht. */
+static void run_pending_page_switch(void *param)
+{
+    (void) param;
+    page_switch_scheduled = false;
+    int target = pending_page_index;
+    pending_page_index = -1;
+    if (target < 0 || !layout_root) return;
+    if (target == page_index && tile_count > 0) return;
+    show_page(target);
+}
+
+static void schedule_page_switch(int index)
+{
+    if (!layout_root) return;
+    cJSON *pages = cJSON_GetObjectItem(layout_root, "pages");
+    int count = cJSON_GetArraySize(pages);
+    if (count <= 0) return;
+    if (index < 0 || index >= count) index = 0;
+    if (index == page_index && tile_count > 0 && pending_page_index < 0) return;
+    pending_page_index = index;
+    if (!page_switch_scheduled) {
+        page_switch_scheduled = true;
+        lv_async_call(run_pending_page_switch, NULL);
+    }
+}
+
 static void page_event(lv_event_t *event)
 {
     note_touch();
     if (locked) return;
-    show_page((int) (intptr_t) lv_event_get_user_data(event));
+    schedule_page_switch((int) (intptr_t) lv_event_get_user_data(event));
 }
 
 static void home_event(lv_event_t *event)
@@ -1428,8 +1479,9 @@ static void gesture_event(lv_event_t *event)
     lv_dir_t direction = lv_indev_get_gesture_dir(lv_indev_get_act());
     int count = cJSON_GetArraySize(cJSON_GetObjectItem(layout_root, "pages"));
     if (count <= 1) return;
-    if (direction == LV_DIR_LEFT) show_page((page_index + 1) % count);
-    if (direction == LV_DIR_RIGHT) show_page((page_index + count - 1) % count);
+    int base = pending_page_index >= 0 ? pending_page_index : page_index;
+    if (direction == LV_DIR_LEFT) schedule_page_switch((base + 1) % count);
+    if (direction == LV_DIR_RIGHT) schedule_page_switch((base + count - 1) % count);
 }
 
 static int page_by_id(const char *id)
@@ -1448,7 +1500,7 @@ static void nav_event(lv_event_t *event)
     note_touch();
     if (locked) return;
     tile_view_t *tile = lv_event_get_user_data(event);
-    if (tile) show_page(page_by_id(tile->target_page));
+    if (tile) schedule_page_switch(page_by_id(tile->target_page));
 }
 
 static int json_int(cJSON *object, const char *key, int fallback)
@@ -1558,6 +1610,7 @@ static void shutter_paint(tile_view_t *view)
 
 static void shutter_tick(lv_timer_t *timer)
 {
+    if (idle_active || !backlight_on) return;
     bool busy = false;
     for (int index = 0; index < tile_count; index++) {
         tile_view_t *view = &tiles[index];
@@ -2239,9 +2292,15 @@ static void contain_size(int src_w, int src_h, int box_w, int box_h, int *out_w,
 static bool image_bytes_fit(tile_view_t *view, size_t bytes)
 {
     if (view->image_px && view->image_px_cap >= bytes) return true;
+    if (view->image_px) {
+        if (view->image_img) lv_img_set_src(view->image_img, NULL);
+        lv_img_cache_invalidate_src(&view->image_dsc);
+        heap_caps_free(view->image_px);
+        view->image_px = NULL;
+        view->image_px_cap = 0;
+    }
     uint8_t *grown = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!grown) return false;
-    if (view->image_px) heap_caps_free(view->image_px);
     view->image_px = grown;
     view->image_px_cap = bytes;
     return true;
@@ -2951,14 +3010,54 @@ static bool camera_tile_present(const char *tile_id)
 
 static void camera_slot_release(camera_slot_t *slot)
 {
+    if (!slot) return;
+    if (slot->decoding_side >= 0) {
+        /* Der Decoder-Task schreibt noch außerhalb der Sperre in diesen Puffer: andere Seite sofort, diese danach freigeben. */
+        int other = slot->decoding_side == 0 ? 1 : 0;
+        lv_img_cache_invalidate_src(&slot->dsc[other]);
+        if (slot->buf[other]) {
+            heap_caps_free(slot->buf[other]);
+            slot->buf[other] = NULL;
+            slot->cap_px[other] = 0;
+        }
+        slot->shown = -1;
+        slot->release_pending = true;
+        return;
+    }
     for (int side = 0; side < 2; side++) {
+        lv_img_cache_invalidate_src(&slot->dsc[side]);
         if (slot->buf[side]) heap_caps_free(slot->buf[side]);
     }
     memset(slot, 0, sizeof(*slot));
     slot->shown = -1;
+    slot->decoding_side = -1;
 }
 
-/* Nur der Client-Task legt Plätze an oder gibt sie frei. Ein Platz einer Kachel, die nicht auf der Seite liegt, darf weichen. */
+static bool page_has_camera_tile(cJSON *page, const char *tile_id)
+{
+    if (!page || !tile_id || !tile_id[0]) return false;
+    cJSON *tile = NULL;
+    cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
+        const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "kind"));
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
+        if (kind && strcmp(kind, "camera") == 0 && id && strcmp(id, tile_id) == 0) return true;
+    }
+    return false;
+}
+
+/* Beim Seitenwechsel alle Kamera-Puffer freigeben, die auf der neuen Seite nicht vorkommen. */
+static void camera_release_unused_for_page(cJSON *next_page)
+{
+    for (int index = 0; index < CAMERA_SLOTS; index++) {
+        camera_slot_t *slot = &camera_slots[index];
+        if (!slot->tile_id[0]) continue;
+        if (!page_has_camera_tile(next_page, slot->tile_id)) {
+            camera_slot_release(slot);
+        }
+    }
+}
+
+/* Nur unter LVGL-Sperre aufrufen. Ein Platz einer Kachel, die nicht auf der Seite liegt, darf weichen. */
 static camera_slot_t *camera_slot_get(const char *tile_id)
 {
     camera_slot_t *found = camera_slot_find(tile_id);
@@ -2967,6 +3066,7 @@ static camera_slot_t *camera_slot_get(const char *tile_id)
     camera_slot_t *evict = NULL;
     for (int index = 0; index < CAMERA_SLOTS; index++) {
         camera_slot_t *slot = &camera_slots[index];
+        if (slot->decoding_side >= 0) continue;
         if (!slot->tile_id[0]) {
             if (!spare) spare = slot;
         } else if (!evict && !camera_tile_present(slot->tile_id)) {
@@ -3292,12 +3392,13 @@ static void show_page(int index)
     }
     bool show_tabs = !cJSON_IsFalse(cJSON_GetObjectItem(layout_root, "showTabs"));
     lv_obj_clean(page_bar);
-    for (int index = 0; index < tile_count; index++) {
-        if (tiles[index].image_px) heap_caps_free(tiles[index].image_px);
-        tiles[index].image_px = NULL;
-        tiles[index].image_px_cap = 0;
-    }
     lv_obj_clean(grid);
+    lv_img_cache_invalidate_src(NULL);
+    for (int tile_i = 0; tile_i < tile_count; tile_i++) {
+        if (tiles[tile_i].image_px) heap_caps_free(tiles[tile_i].image_px);
+        tiles[tile_i].image_px = NULL;
+        tiles[tile_i].image_px_cap = 0;
+    }
     tile_count = 0;
     value_rule_used = 0;
     chart_slot_count = 0;
@@ -3309,6 +3410,7 @@ static void show_page(int index)
         flow_pool[slot].icon_count = 0;
     }
     flow_slot_count = 0;
+    camera_release_unused_for_page(page);
     system_label = NULL;
     ui_wdt_kick();
     if (status_label) {
@@ -4281,7 +4383,12 @@ static void show_page(int index)
     }
     refresh_now = true;
     apply_backlight();
-    ESP_LOGI(TAG_UI, "Seite fertig (%d Kacheln)", tile_count);
+    ESP_LOGI(TAG_UI, "Seite fertig (%d Kacheln, intern %u/%u KB, PSRAM %u/%u KB)",
+             tile_count,
+             (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned) (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned) (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
 }
 
 /* Anzeige in MEZ: fester Versatz zur UTC-Zeit, ohne Sommerzeit. Uhr und RTC bleiben UTC. */
@@ -4320,11 +4427,26 @@ static bool off_window_now(void)
 }
 
 static void apply_backlight(void);
+static bool wake_holding;
+static int hw_backlight_state = -1;
+
+static void set_hw_backlight(bool on)
+{
+    int next = on ? 1 : 0;
+    if (next == hw_backlight_state) return;
+    hw_backlight_state = next;
+    homedisplay_board_backlight(on);
+}
 
 static void set_wake_layer(bool shown, bool black)
 {
     if (!wake_layer) return;
     if (!shown) {
+        if (wake_holding) {
+            /* Finger liegt noch auf: transparent lassen, aber Klicks darunter bis zum Loslassen abfangen. */
+            lv_obj_set_style_bg_opa(wake_layer, LV_OPA_TRANSP, 0);
+            return;
+        }
         lv_obj_add_flag(wake_layer, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -4334,16 +4456,25 @@ static void set_wake_layer(bool shown, bool black)
     lv_obj_move_foreground(wake_layer);
 }
 
-/* Der erste Tipp im ausgeschalteten Fenster weckt nur. Die Kachel darunter bleibt unberührt. */
-static void wake_from_off(lv_event_t *event)
+/* Der erste Tipp bei ausgeschaltetem Bildschirm weckt sofort beim Berühren; die Kachel darunter bleibt unberührt. */
+static void wake_from_off_press(lv_event_t *event)
 {
     if (event) lv_event_stop_bubbling(event);
+    wake_holding = true;
     touched_at = esp_timer_get_time();
     force_idle = false;
     touch_counter++;
     if (idle_active) set_idle_visible(false);
+    if (wake_layer) lv_obj_set_style_bg_opa(wake_layer, LV_OPA_TRANSP, 0);
     apply_backlight();
     refresh_now = true;
+}
+
+static void wake_from_off_release(lv_event_t *event)
+{
+    if (event) lv_event_stop_bubbling(event);
+    wake_holding = false;
+    apply_backlight();
 }
 
 /* Jeder Wechsel von Licht, Fenster oder Tipp-Wartezeit steht im Protokoll, damit sich die Nachtabschaltung nachvollziehen lässt. */
@@ -4377,7 +4508,7 @@ static void apply_backlight(void)
         set_wake_layer(false, false);
         if (!backlight_on) refresh_now = true;
         backlight_on = true;
-        homedisplay_board_backlight(true);
+        set_hw_backlight(true);
         return;
     }
     bool window = off_window_now();
@@ -4389,15 +4520,15 @@ static void apply_backlight(void)
     if (off_schedule_set) {
         if (scheduled_off && idle_active) set_idle_visible(false);
         on = !idle_off && !scheduled_off;
-        set_wake_layer(scheduled_off, off_display);
+        set_wake_layer(scheduled_off || idle_off, scheduled_off && off_display);
     } else {
         int level = (night_dim && night_now()) ? night_brightness : day_brightness;
         on = !idle_off && level > 0;
-        set_wake_layer(false, false);
+        set_wake_layer(!on, false);
     }
     if (on && !backlight_on) refresh_now = true;
     backlight_on = on;
-    homedisplay_board_backlight(on);
+    set_hw_backlight(on);
     log_light_state(on, window, held);
 }
 
@@ -4784,7 +4915,14 @@ static void build_test_layer(lv_obj_t *screen)
 
 void homedisplay_ui_init(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t touch)
 {
-    const lvgl_port_cfg_t port_config = ESP_LVGL_PORT_INIT_CONFIG();
+    for (int index = 0; index < CAMERA_SLOTS; index++) {
+        camera_slots[index].shown = -1;
+        camera_slots[index].decoding_side = -1;
+    }
+    lvgl_port_cfg_t port_config = ESP_LVGL_PORT_INIT_CONFIG();
+    /* Größerer Stapel für Seitenwechsel/Bilder und höhere Priorität als Client/Decoder für direkten Touch. */
+    port_config.task_stack = 12288;
+    port_config.task_priority = 5;
     lvgl_port_init(&port_config);
     const lvgl_port_display_cfg_t display_config = {
         .panel_handle = panel,
@@ -5016,16 +5154,18 @@ void homedisplay_ui_init(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t to
     lv_obj_set_style_radius(wake_layer, 0, 0);
     style_flat(wake_layer);
     lv_obj_add_flag(wake_layer, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(wake_layer, wake_from_off, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(wake_layer, wake_from_off_press, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(wake_layer, wake_from_off_release, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(wake_layer, wake_from_off_release, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_flag(wake_layer, LV_OBJ_FLAG_HIDDEN);
     build_test_layer(screen);
     build_boot_layer(screen);
     set_boot_message("Hausanzeige startet", "Anzeige bereit");
-    lvgl_port_unlock();
     touched_at = esp_timer_get_time();
     offline_since = touched_at;
     lv_timer_create(clock_tick, 1000, NULL);
     lv_timer_create(pin_tick, 500, NULL);
+    lvgl_port_unlock();
 }
 
 void homedisplay_ui_set_pairing_code(const char *code)
@@ -5147,14 +5287,15 @@ void homedisplay_ui_apply_layout(const char *json)
              count, (int) color_mono, (unsigned long) theme_bg, (unsigned long) theme_button, (unsigned long) theme_accent);
     last_setup_detail[0] = '\0';
     /* Boot-Screen erst nach dem Zeichnen ausblenden – sonst sieht man RGB-Müll (grün). */
+    pending_page_index = -1;
     show_page_may_yield = true;
     ensure_persisted_page();
     show_page(page_by_id(persisted_page_id));
     /* show_page() hält beim Rückkehren immer die Sperre – die Yield-Stelle wartet darauf,
      * statt sie ungeschützt aufzugeben. */
     hide_boot_screen();
-    lvgl_port_unlock();
     show_page_may_yield = false;
+    lvgl_port_unlock();
     ESP_LOGI(TAG_UI, "Layout fertig (%d Kacheln)", tile_count);
 }
 
@@ -5839,6 +5980,7 @@ static void flow_icon(flow_slot_t *slot, lv_obj_t *parent, const char *icon, boo
         image->data_size = bytes;
         image->data = px;
         slot->icon_px[slot->icon_count++] = px;
+        lv_img_cache_invalidate_src(image);
         lv_obj_t *img = lv_img_create(parent);
         lv_img_set_src(img, image);
         lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
@@ -5896,6 +6038,7 @@ static void flow_point_at(const flow_slot_t *slot, int line, float fraction, int
 static void flow_tick(lv_timer_t *timer)
 {
     (void) timer;
+    if (idle_active || !backlight_on || flow_slot_count <= 0) return;
     for (int index = 0; index < flow_slot_count; index++) {
         flow_slot_t *slot = &flow_pool[index];
         if (!slot->card) continue;
@@ -6421,7 +6564,7 @@ bool homedisplay_ui_camera_wanted(const char *tile_id, bool *has_frame)
     return present;
 }
 
-/* Läuft im Client-Task. Dekodiert außerhalb der LVGL-Sperre und tauscht nur den Zeiger unter der Sperre. */
+/* Läuft im Decoder-Task. Dekodiert außerhalb der LVGL-Sperre und tauscht nur den Zeiger unter der Sperre. */
 bool homedisplay_ui_show_camera_jpeg(const char *tile_id, const uint8_t *jpeg, size_t length)
 {
     if (!tile_id || !tile_id[0] || !jpeg || length < 4) return false;
@@ -6438,54 +6581,82 @@ bool homedisplay_ui_show_camera_jpeg(const char *tile_id, const uint8_t *jpeg, s
     camera_slot_t *slot = camera_tile_present(tile_id) ? camera_slot_get(tile_id) : NULL;
     int target = 0;
     uint16_t *dst = NULL;
-    if (slot) {
+    if (slot && slot->decoding_side < 0) {
         target = slot->shown == 0 ? 1 : 0;
         size_t need = (size_t) width * (size_t) height;
         if (slot->cap_px[target] < need) {
+            if (slot->buf[target]) {
+                lv_img_cache_invalidate_src(&slot->dsc[target]);
+                heap_caps_free(slot->buf[target]);
+                slot->buf[target] = NULL;
+                slot->cap_px[target] = 0;
+            }
             uint16_t *grown = heap_caps_malloc(need * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             if (grown) {
-                if (slot->buf[target]) heap_caps_free(slot->buf[target]);
                 slot->buf[target] = grown;
                 slot->cap_px[target] = need;
             }
         }
-        if (slot->cap_px[target] >= need) dst = slot->buf[target];
+        if (slot->cap_px[target] >= need) {
+            dst = slot->buf[target];
+            slot->decoding_side = target;
+            slot->release_pending = false;
+        }
     }
     lvgl_port_unlock();
     if (!slot) return false;
     if (!dst) {
-        ESP_LOGW(TAG_UI, "Kamera-Bild verworfen (kein Speicher für %dx%d)", width, height);
+        ESP_LOGW(TAG_UI, "Kamera-Bild verworfen (kein Speicher für %dx%d, PSRAM frei %u/%u KB)",
+                 width, height,
+                 (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                 (unsigned) (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         return false;
     }
 
     int64_t started = esp_timer_get_time();
     result = homedisplay_jpeg_decode(jpeg, length, scale, dst, width, height);
+    int decode_ms = (int) ((esp_timer_get_time() - started) / 1000);
+
+    /* Sperre zuverlässig zurückholen, damit decoding_side immer aufgeräumt wird. */
+    while (!lvgl_port_lock(UI_CLIENT_LOCK_MS)) {
+        ui_wdt_kick();
+    }
+    slot->decoding_side = -1;
+    if (slot->release_pending) {
+        camera_slot_release(slot);
+        lvgl_port_unlock();
+        return false;
+    }
     if (result != 0) {
+        lvgl_port_unlock();
         ESP_LOGW(TAG_UI, "Kamera-Bild verworfen (Dekodierfehler %d)", result);
         return false;
     }
-    int decode_ms = (int) ((esp_timer_get_time() - started) / 1000);
-
-    if (!ui_client_lock()) return false;
-    lv_img_dsc_t *dsc = &slot->dsc[target];
-    memset(dsc, 0, sizeof(*dsc));
-    dsc->header.always_zero = 0;
-    dsc->header.cf = LV_IMG_CF_TRUE_COLOR;
-    dsc->header.w = (uint32_t) width;
-    dsc->header.h = (uint32_t) height;
-    dsc->data_size = (uint32_t) width * (uint32_t) height * sizeof(uint16_t);
-    dsc->data = (const uint8_t *) dst;
-    slot->shown = target;
     bool shown = false;
     for (int index = 0; index < tile_count; index++) {
         if (tiles[index].camera_img && strcmp(tiles[index].tile_id, tile_id) == 0) {
+            lv_img_dsc_t *dsc = &slot->dsc[target];
+            memset(dsc, 0, sizeof(*dsc));
+            dsc->header.always_zero = 0;
+            dsc->header.cf = LV_IMG_CF_TRUE_COLOR;
+            dsc->header.w = (uint32_t) width;
+            dsc->header.h = (uint32_t) height;
+            dsc->data_size = (uint32_t) width * (uint32_t) height * sizeof(uint16_t);
+            dsc->data = (const uint8_t *) dst;
+            slot->shown = target;
             camera_show_frame(&tiles[index], dsc);
             shown = true;
             break;
         }
     }
+    if (!shown) {
+        /* Während des Dekodierens wurde die Seite gewechselt: Puffer sofort wieder freigeben. */
+        camera_slot_release(slot);
+    }
     lvgl_port_unlock();
-    ESP_LOGI(TAG_UI, "Kamera-Bild %s: %dx%d, %d KB, Dekodieren %d ms", tile_id, width, height, (int) (length / 1024), decode_ms);
+    if (shown) {
+        ESP_LOGI(TAG_UI, "Kamera-Bild %s: %dx%d, %d KB, Dekodieren %d ms", tile_id, width, height, (int) (length / 1024), decode_ms);
+    }
     return shown;
 }
 

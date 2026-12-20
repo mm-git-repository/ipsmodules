@@ -641,83 +641,155 @@ static void retry_missing_images(char *response, size_t length)
     image_retrying = false;
 }
 
-#define CAM_STAMP_MAX 16
+#define CAM_INDEX_MAX 16
 typedef struct {
-    char id[40];
+    char tile_id[40];
+    int pace;             /* 0 = Vorgabe aus Config, 1 = live, 2 = interval */
+    int fps;              /* 0 = Vorgabe aus Config, 1..5 */
     int stamp;
-} cam_stamp_entry_t;
-static cam_stamp_entry_t cam_stamps[CAM_STAMP_MAX];
+    uint32_t shown_crc;
+    bool has_crc;
+    int64_t next_due_us;
+} cam_entry_t;
+static cam_entry_t cam_entries[CAM_INDEX_MAX];
+static int cam_entry_count;
 
-static bool cam_stamp_unchanged(const char *tile_id, int stamp)
-{
-    for (int index = 0; index < CAM_STAMP_MAX; index++) {
-        if (cam_stamps[index].id[0] && strcmp(cam_stamps[index].id, tile_id) == 0) {
-            if (cam_stamps[index].stamp == stamp) return true;
-            cam_stamps[index].stamp = stamp;
-            return false;
-        }
-    }
-    for (int index = 0; index < CAM_STAMP_MAX; index++) {
-        if (!cam_stamps[index].id[0]) {
-            snprintf(cam_stamps[index].id, sizeof(cam_stamps[index].id), "%s", tile_id);
-            cam_stamps[index].stamp = stamp;
-            return false;
-        }
-    }
-    return false;
-}
+typedef struct {
+    char tile_id[40];
+    char file[64];
+    int stamp;
+} media_entry_t;
+static media_entry_t media_entries[CAM_INDEX_MAX];
+static int media_entry_count;
 
-static const char *camera_file_for_tile(cJSON *layout_root, const char *tile_id)
+static cam_entry_t *cam_entry_find(const char *tile_id)
 {
-    cJSON *page = NULL;
-    cJSON_ArrayForEach(page, cJSON_GetObjectItem(layout_root, "pages")) {
-        cJSON *tile = NULL;
-        cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
-            const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "kind"));
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
-            if (kind && strcmp(kind, "camera") == 0 && id && tile_id && strcmp(id, tile_id) == 0) {
-                return cJSON_GetStringValue(cJSON_GetObjectItem(tile, "cameraFile"));
-            }
-        }
+    if (!tile_id || !tile_id[0]) return NULL;
+    for (int index = 0; index < cam_entry_count; index++) {
+        if (strcmp(cam_entries[index].tile_id, tile_id) == 0) return &cam_entries[index];
     }
     return NULL;
 }
 
-static bool layout_tile_is_live(cJSON *layout, const char *tile_id)
+static media_entry_t *media_entry_find(const char *tile_id)
 {
-    if (!layout || !tile_id) return camera_live;
-    cJSON *page = NULL;
-    cJSON_ArrayForEach(page, cJSON_GetObjectItem(layout, "pages")) {
-        cJSON *tile = NULL;
-        cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
-            if (!id || strcmp(id, tile_id) != 0) continue;
-            const char *pace = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "cameraPace"));
-            if (pace && strcmp(pace, "interval") == 0) return false;
-            if (pace && strcmp(pace, "live") == 0) return true;
-            return camera_live;
-        }
+    if (!tile_id || !tile_id[0]) return NULL;
+    for (int index = 0; index < media_entry_count; index++) {
+        if (strcmp(media_entries[index].tile_id, tile_id) == 0) return &media_entries[index];
     }
-    return false;
+    return NULL;
 }
 
-/* Kamerabilder gehen ohne Flash direkt in den Speicher und werden dort dekodiert. */
-#define CAMERA_BUFFER_SIZE (640 * 1024)
+static bool cam_entry_is_live(const cam_entry_t *entry)
+{
+    if (!entry) return false;
+    if (entry->pace == 1) return true;
+    if (entry->pace == 2) return false;
+    return camera_live;
+}
+
+static int cam_entry_fps(const cam_entry_t *entry)
+{
+    int fps = (entry && entry->fps > 0) ? entry->fps : (camera_live_fps > 0 ? camera_live_fps : 3);
+    if (fps < 1) fps = 1;
+    if (fps > 5) fps = 5;
+    return fps;
+}
+
+/* Einmal beim Laden des Layouts indizieren, damit im Betrieb kein SPIFFS/cJSON-Polling nötig ist. */
+static void index_layout_tiles(const char *layout_json)
+{
+    cJSON *root = cJSON_Parse(layout_json);
+    if (!root) return;
+    cam_entry_count = 0;
+    media_entry_count = 0;
+    memset(cam_entries, 0, sizeof(cam_entries));
+    memset(media_entries, 0, sizeof(media_entries));
+    cJSON *page = NULL;
+    cJSON_ArrayForEach(page, cJSON_GetObjectItem(root, "pages")) {
+        cJSON *tile = NULL;
+        cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
+            const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "kind"));
+            const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
+            if (!kind || !id || !id[0]) continue;
+            if (strcmp(kind, "camera") == 0 && cam_entry_count < CAM_INDEX_MAX) {
+                cam_entry_t *entry = &cam_entries[cam_entry_count++];
+                snprintf(entry->tile_id, sizeof(entry->tile_id), "%s", id);
+                const char *pace = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "cameraPace"));
+                if (pace && strcmp(pace, "live") == 0) entry->pace = 1;
+                else if (pace && strcmp(pace, "interval") == 0) entry->pace = 2;
+                cJSON *fps_item = cJSON_GetObjectItem(tile, "cameraLiveFps");
+                if (fps_item && cJSON_IsNumber(fps_item) && fps_item->valueint >= 1) {
+                    entry->fps = fps_item->valueint > 5 ? 5 : fps_item->valueint;
+                }
+            } else if (strcmp(kind, "image") == 0 && media_entry_count < CAM_INDEX_MAX) {
+                const char *source = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "imageSource"));
+                const char *file = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "mediaFile"));
+                if (source && strcmp(source, "media") == 0 && file && file[0]) {
+                    media_entry_t *entry = &media_entries[media_entry_count++];
+                    snprintf(entry->tile_id, sizeof(entry->tile_id), "%s", id);
+                    snprintf(entry->file, sizeof(entry->file), "%s", file);
+                }
+            }
+        }
+    }
+    cJSON_Delete(root);
+    ESP_LOGI(TAG, "Layout indiziert: %d Kameras, %d Medien", cam_entry_count, media_entry_count);
+}
+
+/* Kamerabilder gehen ohne Flash direkt in den Speicher und werden dort dekodiert.
+ * Der Server skaliert auf Kachelgröße (max. 1016x524): 256 KB je Puffer reichen sicher aus. */
+#define CAMERA_BUFFER_SIZE (256 * 1024)
 /* Zwei Empfangspuffer: Während ein Bild dekodiert wird, lädt der Client schon das nächste. */
 static uint8_t *camera_rx[2];
 static int camera_rx_next;
 static uint8_t *camera_buffer;
 static esp_http_client_handle_t camera_client;
+static char camera_client_base[160];
+static char camera_client_token[40];
+static int64_t camera_client_used_us;
 
 typedef struct {
     char tile_id[40];
     const uint8_t *data;
     size_t length;
+    uint32_t crc;
 } camera_job_t;
 static QueueHandle_t camera_jobs;
 static SemaphoreHandle_t camera_idle;
-static char camera_last_tile[40];
-static uint32_t camera_last_crc;
+static int64_t camera_pipeline_retry_at;
+
+static portMUX_TYPE cam_result_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool cam_result_pending;
+static bool cam_result_ok;
+static char cam_result_tile[40];
+static uint32_t cam_result_crc;
+
+static void apply_camera_decode_result(void)
+{
+    bool pending = false;
+    bool ok = false;
+    char tile_id[40] = "";
+    uint32_t crc = 0;
+    portENTER_CRITICAL(&cam_result_mux);
+    if (cam_result_pending) {
+        pending = true;
+        ok = cam_result_ok;
+        snprintf(tile_id, sizeof(tile_id), "%s", cam_result_tile);
+        crc = cam_result_crc;
+        cam_result_pending = false;
+    }
+    portEXIT_CRITICAL(&cam_result_mux);
+    if (!pending) return;
+    cam_entry_t *entry = cam_entry_find(tile_id);
+    if (!entry) return;
+    if (ok) {
+        entry->shown_crc = crc;
+        entry->has_crc = true;
+    } else {
+        entry->has_crc = false;
+    }
+}
 
 static void camera_decode_task(void *argument)
 {
@@ -725,24 +797,39 @@ static void camera_decode_task(void *argument)
     camera_job_t job;
     while (true) {
         if (xQueueReceive(camera_jobs, &job, portMAX_DELAY) != pdTRUE) continue;
-        homedisplay_ui_show_camera_jpeg(job.tile_id, job.data, job.length);
+        bool ok = homedisplay_ui_show_camera_jpeg(job.tile_id, job.data, job.length);
+        portENTER_CRITICAL(&cam_result_mux);
+        snprintf(cam_result_tile, sizeof(cam_result_tile), "%s", job.tile_id);
+        cam_result_crc = job.crc;
+        cam_result_ok = ok;
+        cam_result_pending = true;
+        portEXIT_CRITICAL(&cam_result_mux);
         xSemaphoreGive(camera_idle);
     }
 }
 
-static bool camera_pipeline_failed;
+static void camera_rx_release(void)
+{
+    for (int side = 0; side < 2; side++) {
+        if (camera_rx[side]) {
+            heap_caps_free(camera_rx[side]);
+            camera_rx[side] = NULL;
+        }
+    }
+}
 
 static bool camera_pipeline_ready(void)
 {
     if (camera_jobs) return true;
-    if (camera_pipeline_failed) return false;
+    if (esp_timer_get_time() < camera_pipeline_retry_at) return false;
     for (int side = 0; side < 2; side++) {
         if (!camera_rx[side]) camera_rx[side] = heap_caps_malloc(CAMERA_BUFFER_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!camera_rx[side]) {
             ESP_LOGW(TAG, "Kamera: kein PSRAM für die Empfangspuffer (frei %u, größter Block %u Byte)",
                      (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                      (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
-            camera_pipeline_failed = true;
+            camera_rx_release();
+            camera_pipeline_retry_at = esp_timer_get_time() + 5000000LL;
             return false;
         }
     }
@@ -750,7 +837,8 @@ static bool camera_pipeline_ready(void)
     QueueHandle_t jobs = xQueueCreate(1, sizeof(camera_job_t));
     if (!camera_idle || !jobs) {
         if (jobs) vQueueDelete(jobs);
-        camera_pipeline_failed = true;
+        camera_rx_release();
+        camera_pipeline_retry_at = esp_timer_get_time() + 5000000LL;
         return false;
     }
     xSemaphoreGive(camera_idle);
@@ -764,12 +852,12 @@ static bool camera_pipeline_ready(void)
         ESP_LOGW(TAG, "Kamera: Decoder-Task nicht gestartet (intern frei %u Byte)", (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         camera_jobs = NULL;
         vQueueDelete(jobs);
-        camera_pipeline_failed = true;
+        camera_rx_release();
+        camera_pipeline_retry_at = esp_timer_get_time() + 5000000LL;
         return false;
     }
     return true;
 }
-static char camera_client_base[160];
 
 static void camera_client_reset(void)
 {
@@ -777,20 +865,25 @@ static void camera_client_reset(void)
     esp_http_client_close(camera_client);
     esp_http_client_cleanup(camera_client);
     camera_client = NULL;
+    camera_client_used_us = 0;
 }
 
-/* Lädt ein Bild in camera_buffer. Die Verbindung bleibt für das nächste Bild offen. */
+/* Lädt ein Bild in camera_buffer. Offene Verbindungen werden nur kurz (<= 4 s Pause) wiederverwendet. */
 static esp_err_t camera_download(const char *path, const char *shown_crc, size_t *out_length)
 {
     *out_length = 0;
     char url[260];
     snprintf(url, sizeof(url), "%s%s", base_url, path);
-    if (camera_client && strcmp(camera_client_base, base_url) != 0) camera_client_reset();
+    int64_t now = esp_timer_get_time();
+    if (camera_client && (strcmp(camera_client_base, base_url) != 0
+                          || strcmp(camera_client_token, token) != 0
+                          || (camera_client_used_us > 0 && now - camera_client_used_us > 4000000LL))) {
+        camera_client_reset();
+    }
     if (!camera_client) {
         esp_http_client_config_t config;
         configure_http_client(&config, url);
-        /* Der Server holt das Bild erst bei der Kamera ab; die Kopfzeilen kommen entsprechend spät. */
-        config.timeout_ms = 20000;
+        config.timeout_ms = 8000;
         config.keep_alive_enable = true;
         camera_client = esp_http_client_init(&config);
         if (!camera_client) return ESP_ERR_NO_MEM;
@@ -798,6 +891,7 @@ static esp_err_t camera_download(const char *path, const char *shown_crc, size_t
         snprintf(header, sizeof(header), "Bearer %s", token);
         esp_http_client_set_header(camera_client, "Authorization", header);
         snprintf(camera_client_base, sizeof(camera_client_base), "%s", base_url);
+        snprintf(camera_client_token, sizeof(camera_client_token), "%s", token);
     } else {
         esp_http_client_set_url(camera_client, url);
     }
@@ -807,25 +901,27 @@ static esp_err_t camera_download(const char *path, const char *shown_crc, size_t
     esp_task_wdt_reset();
     esp_err_t error = esp_http_client_open(camera_client, 0);
     if (error != ESP_OK) return error;
-    esp_http_client_fetch_headers(camera_client);
+    int64_t header_res = esp_http_client_fetch_headers(camera_client);
     int status = esp_http_client_get_status_code(camera_client);
-    if (status != 200) {
+    if (header_res < 0 || status != 200) {
         /* -1: Die offene Verbindung war schon zu; der Aufrufer verbindet neu. */
         if (status > 0) ESP_LOGW(TAG, "Kamera HTTP %d auf %s", status, path);
         return ESP_FAIL;
     }
     size_t total = 0;
     int64_t started = esp_timer_get_time();
-    int64_t deadline = started + 10000000LL;
+    int64_t deadline = started + 6000000LL;
     while (!esp_http_client_is_complete_data_received(camera_client)) {
         esp_task_wdt_reset();
-        int64_t now = esp_timer_get_time();
-        if (now > deadline || now > started + 30000000LL) {
+        now = esp_timer_get_time();
+        if (now > deadline || now > started + 12000000LL) {
             ESP_LOGW(TAG, "Kamera-Timeout %s nach %u Byte", path, (unsigned) total);
             return ESP_ERR_TIMEOUT;
         }
-        /* Ein Tipp wartet nicht auf den Rest des Bildes. */
-        if (actions && uxQueueMessagesWaiting(actions) > 0) return ESP_ERR_INVALID_STATE;
+        /* Ein Tipp oder Bildschirmschoner wartet nicht auf den Rest des Bildes. */
+        if ((actions && uxQueueMessagesWaiting(actions) > 0) || !homedisplay_ui_page_visible()) {
+            return ESP_ERR_INVALID_STATE;
+        }
         if (total >= CAMERA_BUFFER_SIZE) {
             ESP_LOGW(TAG, "Kamera-Bild zu groß (%u Byte)", (unsigned) total);
             return ESP_ERR_INVALID_SIZE;
@@ -840,138 +936,98 @@ static esp_err_t camera_download(const char *path, const char *shown_crc, size_t
             break;
         }
         total += (size_t) read;
-        deadline = esp_timer_get_time() + 10000000LL;
+        deadline = esp_timer_get_time() + 6000000LL;
     }
     if (total < 4) return ESP_FAIL;
+    camera_client_used_us = esp_timer_get_time();
     *out_length = total;
     return ESP_OK;
 }
 
-/* Liefert false nur, wenn der Server dasselbe Bild noch einmal geschickt hat. */
-static bool fetch_one_camera(const char *tile_id, const char *file, bool quiet)
+typedef enum {
+    CAM_RES_OK = 0,
+    CAM_RES_SAME,
+    CAM_RES_SKIP,
+    CAM_RES_ERR,
+} cam_res_t;
+
+static cam_res_t fetch_one_camera(cam_entry_t *entry, bool quiet)
 {
-    if (!tile_id || !tile_id[0] || !file || !file[0]) return true;
+    if (!entry || !entry->tile_id[0]) return CAM_RES_SKIP;
+    apply_camera_decode_result();
     bool has_frame = false;
-    if (!homedisplay_ui_camera_wanted(tile_id, &has_frame)) return true;
+    if (!homedisplay_ui_camera_wanted(entry->tile_id, &has_frame)) return CAM_RES_SKIP;
+    if (!has_frame) entry->has_crc = false;
     if (!camera_pipeline_ready()) {
-        ESP_LOGW(TAG, "Kamera: kein Speicher für die Empfangspuffer");
-        return true;
+        return CAM_RES_ERR;
     }
     camera_buffer = camera_rx[camera_rx_next];
     if (!quiet && !has_frame) {
         char status[96];
-        snprintf(status, sizeof(status), "Lade Kamera\n%s", tile_id);
+        snprintf(status, sizeof(status), "Lade Kamera\n%s", entry->tile_id);
         homedisplay_ui_status(status);
     }
     char path[80];
-    snprintf(path, sizeof(path), "/v1/camera/%s", tile_id);
+    snprintf(path, sizeof(path), "/v1/camera/%s", entry->tile_id);
     char shown_crc[12] = "";
-    if (has_frame && strcmp(camera_last_tile, tile_id) == 0) snprintf(shown_crc, sizeof(shown_crc), "%08lx", (unsigned long) camera_last_crc);
+    if (has_frame && entry->has_crc) snprintf(shown_crc, sizeof(shown_crc), "%08lx", (unsigned long) entry->shown_crc);
     int64_t started = esp_timer_get_time();
     bool reused = camera_client != NULL;
     size_t length = 0;
     esp_err_t error = camera_download(path, shown_crc, &length);
     if (error == ESP_ERR_INVALID_STATE) {
         camera_client_reset();
-        return true;
+        return CAM_RES_SKIP;
     }
     if (error != ESP_OK && reused) {
         /* Der Server hat die offene Verbindung geschlossen: einmal frisch verbinden. */
         camera_client_reset();
+        reused = false;
         error = camera_download(path, shown_crc, &length);
     }
     if (error != ESP_OK) {
         camera_client_reset();
-        ESP_LOGW(TAG, "Kamera %s konnte nicht geladen werden (%s)", tile_id, esp_err_to_name(error));
-        return true;
+        ESP_LOGW(TAG, "Kamera %s konnte nicht geladen werden (%s)", entry->tile_id, esp_err_to_name(error));
+        return CAM_RES_ERR;
     }
     int load_ms = (int) ((esp_timer_get_time() - started) / 1000);
     uint32_t crc = esp_rom_crc32_le(0, camera_buffer, length);
-    bool same = has_frame && crc == camera_last_crc && strcmp(camera_last_tile, tile_id) == 0;
-    ESP_LOGI(TAG, "Kamera geladen %s: %u Byte in %d ms%s%s", tile_id, (unsigned) length, load_ms,
+    apply_camera_decode_result();
+    bool same = has_frame && entry->has_crc && crc == entry->shown_crc;
+    ESP_LOGI(TAG, "Kamera geladen %s: %u Byte in %d ms%s%s", entry->tile_id, (unsigned) length, load_ms,
              reused ? " (offene Verbindung)" : "", same ? ", unverändert" : "");
-    if (same) return false;
+    if (same) return CAM_RES_SAME;
     /* Wartet nur, bis das vorige Bild dekodiert ist; dieser Puffer ist dann frei. */
-    if (xSemaphoreTake(camera_idle, pdMS_TO_TICKS(3000)) != pdTRUE) return true;
+    if (xSemaphoreTake(camera_idle, pdMS_TO_TICKS(3000)) != pdTRUE) {
+        ESP_LOGW(TAG, "Kamera %s: Decoder belegt, Bild übersprungen", entry->tile_id);
+        return CAM_RES_ERR;
+    }
+    apply_camera_decode_result();
     camera_job_t job;
-    snprintf(job.tile_id, sizeof(job.tile_id), "%s", tile_id);
+    snprintf(job.tile_id, sizeof(job.tile_id), "%s", entry->tile_id);
     job.data = camera_buffer;
     job.length = length;
+    job.crc = crc;
     if (xQueueSend(camera_jobs, &job, 0) != pdTRUE) {
         xSemaphoreGive(camera_idle);
-        return true;
+        return CAM_RES_ERR;
     }
-    camera_last_crc = crc;
-    snprintf(camera_last_tile, sizeof(camera_last_tile), "%s", tile_id);
     camera_rx_next ^= 1;
-    return true;
+    return CAM_RES_OK;
 }
 
-static cJSON *read_layout_cache(void)
-{
-    FILE *layout_file = fopen(LAYOUT_CACHE, "r");
-    if (!layout_file) return NULL;
-    fseek(layout_file, 0, SEEK_END);
-    long size = ftell(layout_file);
-    /* Gleiche Grenze wie der Antwortpuffer: größere Layouts mit vielen Seiten ließen Kamera und Medien sonst stumm ausfallen. */
-    if (size <= 0 || size > 49152) {
-        static bool warned;
-        if (!warned) {
-            ESP_LOGW(TAG, "Layout-Zwischenspeicher nicht lesbar (%ld Byte)", size);
-            warned = true;
-        }
-        fclose(layout_file);
-        return NULL;
-    }
-    fseek(layout_file, 0, SEEK_SET);
-    char *layout_text = heap_caps_malloc((size_t) size + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!layout_text) layout_text = malloc((size_t) size + 1);
-    if (!layout_text) {
-        fclose(layout_file);
-        return NULL;
-    }
-    if (fread(layout_text, 1, (size_t) size, layout_file) != (size_t) size) {
-        free(layout_text);
-        fclose(layout_file);
-        return NULL;
-    }
-    layout_text[size] = '\0';
-    fclose(layout_file);
-    cJSON *layout = cJSON_Parse(layout_text);
-    free(layout_text);
-    return layout;
-}
-
-static void fetch_layout_cameras(const char *layout_json)
+static void fetch_layout_cameras(void)
 {
     if (!homedisplay_ui_page_visible()) return;
-    cJSON *root = cJSON_Parse(layout_json);
-    if (!root) return;
-    cJSON *page = NULL;
-    cJSON_ArrayForEach(page, cJSON_GetObjectItem(root, "pages")) {
-        cJSON *tile = NULL;
-        cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
-            const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "kind"));
-            if (!kind || strcmp(kind, "camera") != 0) continue;
-            fetch_one_camera(
-                cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId")),
-                cJSON_GetStringValue(cJSON_GetObjectItem(tile, "cameraFile")),
-                false);
-        }
+    for (int index = 0; index < cam_entry_count; index++) {
+        fetch_one_camera(&cam_entries[index], false);
     }
-    cJSON_Delete(root);
 }
 
-static void sync_cameras_from_state(const char *state_json)
+static void sync_cameras_from_state(cJSON *state)
 {
-    if (!homedisplay_ui_page_visible()) return;
-    cJSON *state = cJSON_Parse(state_json);
-    if (!state) return;
-    if (cJSON_IsTrue(cJSON_GetObjectItem(state, "unchanged"))) {
-        cJSON_Delete(state);
-        return;
-    }
-    cJSON *layout = read_layout_cache();
+    if (!state || !homedisplay_ui_page_visible()) return;
+    if (cJSON_IsTrue(cJSON_GetObjectItem(state, "unchanged"))) return;
     cJSON *tile = NULL;
     cJSON_ArrayForEach(tile, cJSON_GetObjectItem(state, "tiles")) {
         cJSON *stamp_item = cJSON_GetObjectItem(tile, "cameraSeq");
@@ -979,146 +1035,65 @@ static void sync_cameras_from_state(const char *state_json)
         const char *tile_id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
         int stamp = stamp_item->valueint;
         if (!tile_id || stamp <= 0) continue;
-        if (layout && layout_tile_is_live(layout, tile_id)) continue;
-        /* Nur Kacheln der gezeigten Seite. Der Stempel bleibt sonst offen, damit der Seitenwechsel nachlädt. */
+        cam_entry_t *entry = cam_entry_find(tile_id);
+        if (!entry || cam_entry_is_live(entry)) continue;
+        /* Nur Kacheln der gezeigten Seite. Bei Fehler bleibt der alte Stempel stehen, damit erneut geladen wird. */
         bool has_frame = false;
-        if (!homedisplay_ui_camera_wanted(tile_id, &has_frame)) continue;
-        if (cam_stamp_unchanged(tile_id, stamp) && has_frame) continue;
-        const char *file = layout ? camera_file_for_tile(layout, tile_id) : NULL;
-        if (file) fetch_one_camera(tile_id, file, false);
+        if (!homedisplay_ui_camera_wanted(entry->tile_id, &has_frame)) continue;
+        if (entry->stamp == stamp && has_frame) continue;
+        cam_res_t res = fetch_one_camera(entry, true);
+        if (res == CAM_RES_OK || res == CAM_RES_SAME) {
+            entry->stamp = stamp;
+        }
     }
-    if (layout) cJSON_Delete(layout);
-    cJSON_Delete(state);
 }
 
 static int64_t next_live_scan_us;
 
-static int tile_live_fps(cJSON *tile)
-{
-    cJSON *item = cJSON_GetObjectItem(tile, "cameraLiveFps");
-    int fps = (item && cJSON_IsNumber(item)) ? item->valueint : camera_live_fps;
-    if (fps < 1) fps = camera_live_fps > 0 ? camera_live_fps : 3;
-    if (fps > 5) fps = 5;
-    return fps;
-}
-
-static struct {
-    char id[40];
-    int64_t next_us;
-} live_slots[CAM_STAMP_MAX];
-
-/* Gleiches Bild erhalten: bald erneut fragen statt eine ganze Periode zu warten. */
-static void live_tile_retry(const char *tile_id, int delay_ms)
-{
-    for (int index = 0; index < CAM_STAMP_MAX; index++) {
-        if (live_slots[index].id[0] && strcmp(live_slots[index].id, tile_id) == 0) {
-            live_slots[index].next_us = esp_timer_get_time() + (int64_t) delay_ms * 1000;
-            return;
-        }
-    }
-}
-
-static bool live_tile_due(const char *tile_id, int fps)
-{
-    int64_t now = esp_timer_get_time();
-    int64_t period = 1000000 / (fps > 0 ? fps : 1);
-    for (int index = 0; index < CAM_STAMP_MAX; index++) {
-        if (live_slots[index].id[0] && strcmp(live_slots[index].id, tile_id) == 0) {
-            if (now < live_slots[index].next_us) return false;
-            live_slots[index].next_us = now + period;
-            return true;
-        }
-    }
-    for (int index = 0; index < CAM_STAMP_MAX; index++) {
-        if (!live_slots[index].id[0]) {
-            snprintf(live_slots[index].id, sizeof(live_slots[index].id), "%s", tile_id);
-            live_slots[index].next_us = now + period;
-            return true;
-        }
-    }
-    return true;
-}
-
 static void fetch_live_cameras(void)
 {
-    if (!homedisplay_ui_page_visible()) return;
-    int64_t now = esp_timer_get_time();
-    if (now < next_live_scan_us) return;
-    cJSON *layout = read_layout_cache();
-    if (!layout) {
-        next_live_scan_us = now + 1000000;
+    if (!homedisplay_ui_page_visible()) {
+        camera_client_reset();
         return;
     }
+    apply_camera_decode_result();
+    int64_t now = esp_timer_get_time();
+    if (now < next_live_scan_us) return;
     int soonest_ms = 500;
-    bool any = false;
-    cJSON *page = NULL;
-    cJSON_ArrayForEach(page, cJSON_GetObjectItem(layout, "pages")) {
-        cJSON *tile = NULL;
-        cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
-            const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "kind"));
-            if (!kind || strcmp(kind, "camera") != 0) continue;
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
-            if (!id) continue;
-            if (!layout_tile_is_live(layout, id)) {
-                /* Nach einem Seitenwechsel ohne Bild: sofort laden, höchstens einmal je Sekunde. */
-                bool has_frame = false;
-                if (homedisplay_ui_camera_wanted(id, &has_frame) && !has_frame && live_tile_due(id, 1)) {
-                    fetch_one_camera(id, cJSON_GetStringValue(cJSON_GetObjectItem(tile, "cameraFile")), true);
-                }
-                continue;
+    bool any_visible = false;
+    for (int index = 0; index < cam_entry_count; index++) {
+        cam_entry_t *entry = &cam_entries[index];
+        bool has_frame = false;
+        if (!homedisplay_ui_camera_wanted(entry->tile_id, &has_frame)) continue;
+        any_visible = true;
+        if (!cam_entry_is_live(entry)) {
+            /* Nach einem Seitenwechsel ohne Bild: sofort laden, bei Fehler höchstens einmal je Sekunde. */
+            if (!has_frame && now >= entry->next_due_us) {
+                cam_res_t res = fetch_one_camera(entry, true);
+                entry->next_due_us = esp_timer_get_time() + (res == CAM_RES_ERR ? 1500000LL : 1000000LL);
             }
-            int fps = tile_live_fps(tile);
-            any = true;
-            int period_ms = 1000 / fps;
-            if (period_ms < soonest_ms) soonest_ms = period_ms;
-            if (!live_tile_due(id, fps)) continue;
-            if (!fetch_one_camera(id, cJSON_GetStringValue(cJSON_GetObjectItem(tile, "cameraFile")), true)) {
-                live_tile_retry(id, 250);
-            }
+            continue;
+        }
+        int fps = cam_entry_fps(entry);
+        int period_ms = 1000 / fps;
+        if (period_ms < soonest_ms) soonest_ms = period_ms;
+        if (has_frame && now < entry->next_due_us) continue;
+        cam_res_t res = fetch_one_camera(entry, true);
+        int64_t done = esp_timer_get_time();
+        if (res == CAM_RES_SAME) {
+            entry->next_due_us = done + 250000LL;
+        } else if (res == CAM_RES_ERR) {
+            entry->next_due_us = done + 1000000LL;
+        } else {
+            entry->next_due_us = done + (int64_t) period_ms * 1000LL;
         }
     }
-    cJSON_Delete(layout);
-    if (!any) soonest_ms = 500;
-    if (soonest_ms < 200) soonest_ms = 200;
-    next_live_scan_us = now + (int64_t) soonest_ms * 1000;
-}
-
-static cam_stamp_entry_t media_stamps[CAM_STAMP_MAX];
-
-static bool media_stamp_unchanged(const char *tile_id, int stamp)
-{
-    for (int index = 0; index < CAM_STAMP_MAX; index++) {
-        if (media_stamps[index].id[0] && strcmp(media_stamps[index].id, tile_id) == 0) {
-            if (media_stamps[index].stamp == stamp) return true;
-            media_stamps[index].stamp = stamp;
-            return false;
-        }
+    if (!any_visible) {
+        camera_client_reset();
+        soonest_ms = 500;
     }
-    for (int index = 0; index < CAM_STAMP_MAX; index++) {
-        if (!media_stamps[index].id[0]) {
-            snprintf(media_stamps[index].id, sizeof(media_stamps[index].id), "%s", tile_id);
-            media_stamps[index].stamp = stamp;
-            return false;
-        }
-    }
-    return false;
-}
-
-static const char *media_file_for_tile(cJSON *layout_root, const char *tile_id)
-{
-    cJSON *page = NULL;
-    cJSON_ArrayForEach(page, cJSON_GetObjectItem(layout_root, "pages")) {
-        cJSON *tile = NULL;
-        cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
-            const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "kind"));
-            const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
-            const char *source = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "imageSource"));
-            if (kind && strcmp(kind, "image") == 0 && source && strcmp(source, "media") == 0 && id && tile_id && strcmp(id, tile_id) == 0) {
-                return cJSON_GetStringValue(cJSON_GetObjectItem(tile, "mediaFile"));
-            }
-        }
-    }
-    return NULL;
+    if (soonest_ms < 150) soonest_ms = 150;
+    next_live_scan_us = esp_timer_get_time() + (int64_t) soonest_ms * 1000LL;
 }
 
 static void fetch_one_media(const char *tile_id, const char *file)
@@ -1136,34 +1111,16 @@ static void fetch_one_media(const char *tile_id, const char *file)
     homedisplay_ui_refresh_image(tile_id, file);
 }
 
-static void fetch_layout_media(const char *layout_json)
+static void fetch_layout_media(void)
 {
-    cJSON *root = cJSON_Parse(layout_json);
-    if (!root) return;
-    cJSON *page = NULL;
-    cJSON_ArrayForEach(page, cJSON_GetObjectItem(root, "pages")) {
-        cJSON *tile = NULL;
-        cJSON_ArrayForEach(tile, cJSON_GetObjectItem(page, "tiles")) {
-            const char *kind = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "kind"));
-            const char *source = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "imageSource"));
-            if (!kind || strcmp(kind, "image") != 0 || !source || strcmp(source, "media") != 0) continue;
-            fetch_one_media(
-                cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId")),
-                cJSON_GetStringValue(cJSON_GetObjectItem(tile, "mediaFile")));
-        }
+    for (int index = 0; index < media_entry_count; index++) {
+        fetch_one_media(media_entries[index].tile_id, media_entries[index].file);
     }
-    cJSON_Delete(root);
 }
 
-static void sync_media_from_state(const char *state_json)
+static void sync_media_from_state(cJSON *state)
 {
-    cJSON *state = cJSON_Parse(state_json);
-    if (!state) return;
-    if (cJSON_IsTrue(cJSON_GetObjectItem(state, "unchanged"))) {
-        cJSON_Delete(state);
-        return;
-    }
-    cJSON *layout = read_layout_cache();
+    if (!state || cJSON_IsTrue(cJSON_GetObjectItem(state, "unchanged"))) return;
     cJSON *tile = NULL;
     cJSON_ArrayForEach(tile, cJSON_GetObjectItem(state, "tiles")) {
         cJSON *stamp_item = cJSON_GetObjectItem(tile, "mediaSeq");
@@ -1171,12 +1128,11 @@ static void sync_media_from_state(const char *state_json)
         const char *tile_id = cJSON_GetStringValue(cJSON_GetObjectItem(tile, "tileId"));
         int stamp = stamp_item->valueint;
         if (!tile_id || stamp <= 0) continue;
-        if (media_stamp_unchanged(tile_id, stamp)) continue;
-        const char *file = layout ? media_file_for_tile(layout, tile_id) : NULL;
-        if (file) fetch_one_media(tile_id, file);
+        media_entry_t *entry = media_entry_find(tile_id);
+        if (!entry || entry->stamp == stamp) continue;
+        entry->stamp = stamp;
+        fetch_one_media(entry->tile_id, entry->file);
     }
-    if (layout) cJSON_Delete(layout);
-    cJSON_Delete(state);
 }
 
 static void apply_config_document(const char *json)
@@ -1204,13 +1160,14 @@ static void apply_config_document(const char *json)
 }
 
 /* Zuletzt bekannte Ansicht, Einstellungen und Werte aus dem Flash, damit das Panel ohne Adapter nicht leer bleibt. */
-static void restore_cache(char *buffer, size_t length)
+static void __attribute__((unused)) restore_cache(char *buffer, size_t length)
 {
     if (read_cache(CONFIG_CACHE, buffer, length)) {
         apply_config_document(buffer);
         recall("config_sha", config_sha, sizeof(config_sha));
     }
     if (read_cache(LAYOUT_CACHE, buffer, length)) {
+        index_layout_tiles(buffer);
         homedisplay_ui_apply_layout(buffer);
         recall("layout_sha", layout_sha, sizeof(layout_sha));
         if (read_cache(STATE_CACHE, buffer, length)) {
@@ -1310,7 +1267,9 @@ static void pull_manifest(char *response, size_t length)
         return;
     }
     if (strcmp(next_layout, layout_sha) == 0 && read_cache(LAYOUT_CACHE, response, length)) {
+        index_layout_tiles(response);
         homedisplay_ui_apply_layout(response);
+        next_live_scan_us = 0;
         /* Neue Kacheln haben noch keine Werte: den vollständigen Stand erneut anfordern. */
         last_seq = -1;
         if (homedisplay_ui_layout_ready()) {
@@ -1338,15 +1297,17 @@ static void pull_manifest(char *response, size_t length)
      * damit eine hängende ONVIF-Kamera den Start nicht blockiert. */
     ui_setup("Verarbeite Vorlage\nZeichne Ansicht ...");
     snprintf(layout_sha, sizeof(layout_sha), "%s", next_layout);
+    index_layout_tiles(response);
     homedisplay_ui_apply_layout(response);
+    next_live_scan_us = 0;
     write_cache(LAYOUT_CACHE, response);
     remember("layout_sha", layout_sha);
     last_seq = -1;
     esp_task_wdt_reset();
     ui_setup("Ansicht geladen\nLade Kameras und Medien ...");
-    fetch_layout_cameras(response);
+    fetch_layout_cameras();
     esp_task_wdt_reset();
-    fetch_layout_media(response);
+    fetch_layout_media();
     esp_task_wdt_reset();
 }
 
@@ -1381,13 +1342,18 @@ static bool send_queued_action(void)
     return true;
 }
 
+static int64_t next_health_us;
+
 static void send_health(char *response, size_t length)
 {
+    int64_t now = esp_timer_get_time();
+    if (now < next_health_us) return;
+    next_health_us = now + 30000000LL;
     char body[760];
     char light[200];
     homedisplay_ui_light_json(light, sizeof(light));
-    int64_t uptime = (esp_timer_get_time() - started_at) / 1000000;
-    int64_t data_age = last_success_at ? (esp_timer_get_time() - last_success_at) / 1000000 : -1;
+    int64_t uptime = (now - started_at) / 1000000;
+    int64_t data_age = last_success_at ? (now - last_success_at) / 1000000 : -1;
     snprintf(body, sizeof(body),
              "{\"firmware\":\"" HOMEDISPLAY_FIRMWARE_VERSION "\",\"available\":\"%s\",\"progress\":%d,\"updateError\":\"%s\",\"rollback\":\"%s\","
              "\"rssi\":%d,\"heap\":%lu,\"minHeap\":%lu,\"uptime\":%lld,\"resetReason\":%d,\"dataAge\":%lld,\"frames\":%lu,\"failures\":%d,%s}",
@@ -1602,12 +1568,12 @@ static void client_task(void *argument)
             bool unchanged = cJSON_IsTrue(cJSON_GetObjectItem(root, "unchanged"));
             if (seq) last_seq = seq->valueint;
             remember_time(root);
-            cJSON_Delete(root);
-            sync_cameras_from_state(response);
-            sync_media_from_state(response);
             /* Vor dem Zeichnen online setzen, sonst fällt ein Update in die ausgeblendete Seite. */
             set_online(true);
             homedisplay_ui_apply_state(response);
+            sync_cameras_from_state(root);
+            sync_media_from_state(root);
+            cJSON_Delete(root);
             if (!unchanged && (state_cache_at == 0 || esp_timer_get_time() - state_cache_at > 300000000LL)) {
                 if (write_cache(STATE_CACHE, response)) state_cache_at = esp_timer_get_time();
             }
@@ -1637,8 +1603,13 @@ static void client_task(void *argument)
         for (int elapsed = 0; elapsed < wait * 1000; elapsed += 120) {
             esp_task_wdt_reset();
             homedisplay_serial_poll();
+            homedisplay_ui_flush_persisted();
+            if (!homedisplay_ui_page_visible()) camera_client_reset();
             if (send_queued_action()) break;
-            if (homedisplay_ui_take_refresh()) break;
+            if (homedisplay_ui_take_refresh()) {
+                next_live_scan_us = 0;
+                break;
+            }
             if (layout_reload_now) {
                 layout_reload_now = false;
                 pull_manifest(response, response_length);

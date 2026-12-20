@@ -14,10 +14,16 @@
 static uint8_t *jpeg_work;
 static SemaphoreHandle_t jpeg_lock;
 
+void homedisplay_jpeg_init(void)
+{
+    if (!jpeg_lock) {
+        jpeg_lock = xSemaphoreCreateMutex();
+    }
+}
+
 /* Der Arbeitspuffer gehört immer nur einem Aufruf. Kamera (Client) und Bildkachel (Anzeige) teilen ihn. */
 static void jpeg_lock_take(void)
 {
-    if (!jpeg_lock) jpeg_lock = xSemaphoreCreateMutex();
     if (jpeg_lock) xSemaphoreTake(jpeg_lock, portMAX_DELAY);
 }
 

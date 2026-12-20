@@ -10,35 +10,34 @@
 
 struct ch422g_dev_t {
     i2c_master_bus_handle_t bus;
+    i2c_master_dev_handle_t dev_set;
+    i2c_master_dev_handle_t dev_oc;
+    i2c_master_dev_handle_t dev_io;
     uint8_t wr_set;
     uint8_t wr_oc;
     uint8_t wr_io;
 };
 
-static esp_err_t ch422g_tx(i2c_master_bus_handle_t bus, uint8_t addr, const uint8_t *data, size_t len)
+static esp_err_t ch422g_add_reg(i2c_master_bus_handle_t bus, uint8_t addr, i2c_master_dev_handle_t *out)
 {
     i2c_device_config_t cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = addr,
         .scl_speed_hz = 400000,
     };
-    i2c_master_dev_handle_t dev = NULL;
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &cfg, &dev), "ch422g", "add dev");
-    esp_err_t err = i2c_master_transmit(dev, data, len, 50);
-    i2c_master_bus_rm_device(dev);
-    return err;
+    return i2c_master_bus_add_device(bus, &cfg, out);
 }
 
 static esp_err_t ch422g_write_output(ch422g_handle_t dev)
 {
-    ESP_RETURN_ON_ERROR(ch422g_tx(dev->bus, CH422G_REG_WR_OC, &dev->wr_oc, 1), "ch422g", "wr_oc");
-    ESP_RETURN_ON_ERROR(ch422g_tx(dev->bus, CH422G_REG_WR_IO, &dev->wr_io, 1), "ch422g", "wr_io");
+    ESP_RETURN_ON_ERROR(i2c_master_transmit(dev->dev_oc, &dev->wr_oc, 1, 50), "ch422g", "wr_oc");
+    ESP_RETURN_ON_ERROR(i2c_master_transmit(dev->dev_io, &dev->wr_io, 1, 50), "ch422g", "wr_io");
     return ESP_OK;
 }
 
 static esp_err_t ch422g_write_set(ch422g_handle_t dev)
 {
-    return ch422g_tx(dev->bus, CH422G_REG_WR_SET, &dev->wr_set, 1);
+    return i2c_master_transmit(dev->dev_set, &dev->wr_set, 1, 50);
 }
 
 esp_err_t ch422g_new_i2c_bus(i2c_master_bus_handle_t bus, ch422g_handle_t *out)
@@ -50,6 +49,13 @@ esp_err_t ch422g_new_i2c_bus(i2c_master_bus_handle_t bus, ch422g_handle_t *out)
     dev->wr_set = 0x01;
     dev->wr_oc = 0x0F;
     dev->wr_io = 0xFF;
+    esp_err_t err = ch422g_add_reg(bus, CH422G_REG_WR_SET, &dev->dev_set);
+    if (err == ESP_OK) err = ch422g_add_reg(bus, CH422G_REG_WR_OC, &dev->dev_oc);
+    if (err == ESP_OK) err = ch422g_add_reg(bus, CH422G_REG_WR_IO, &dev->dev_io);
+    if (err != ESP_OK) {
+        ch422g_del(dev);
+        return err;
+    }
     *out = dev;
     return ESP_OK;
 }
@@ -85,5 +91,9 @@ esp_err_t ch422g_set_pin(ch422g_handle_t dev, int pin, bool level)
 
 void ch422g_del(ch422g_handle_t dev)
 {
+    if (!dev) return;
+    if (dev->dev_io) i2c_master_bus_rm_device(dev->dev_io);
+    if (dev->dev_oc) i2c_master_bus_rm_device(dev->dev_oc);
+    if (dev->dev_set) i2c_master_bus_rm_device(dev->dev_set);
     free(dev);
 }
