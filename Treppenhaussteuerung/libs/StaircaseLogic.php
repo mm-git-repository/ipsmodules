@@ -26,15 +26,71 @@ final class StaircaseLogic
 
     public const MIN_BLINK_MS = 100;
 
+    public const EXTERNAL_START = 'start';
+    public const EXTERNAL_STOP = 'stop';
+    public const EXTERNAL_IGNORE = 'ignore';
+
+    /** So lange nach einem eigenen Schaltbefehl gilt eine Änderung des Ausgangs nicht als extern. */
+    public const EXTERNAL_GRACE_MS = 3000;
+
     /**
      * Skripttext für das Schalten eines Ausgangs. IPS_RunScriptText führt ihn in einem eigenen Thread aus,
-     * so warten mehrere Ausgänge nicht aufeinander. Schlägt die Aktion fehl, wird der Wert direkt gesetzt.
+     * so warten mehrere Ausgänge nicht aufeinander. Threads können sich überholen: Das Skript schreibt
+     * deshalb nur, wenn seine Nummer noch die neueste des Ausgangs ist, und hält dabei ein Semaphor je Ausgang.
+     * Ohne Aktion an der Variable wird der Wert gesetzt; mit Aktion bleibt ein Fehler sichtbar.
      */
-    public static function writeScript(int $id, bool|int $value): string
+    public static function writeScript(int $instanceId, int $variableId, bool|int $value, int $sequence, bool $hasAction = true): string
     {
         $literal = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+        $key = var_export('THS_OUT_' . $variableId, true);
 
-        return sprintf('try { RequestAction(%1$d, %2$s); } catch (Throwable $e) { SetValue(%1$d, %2$s); }', $id, $literal);
+        return sprintf(
+            'if (IPS_SemaphoreEnter(%1$s, 10000)) { try { if (THS_OutputSequence(%2$d, %3$d) === %4$d) { %6$s(%3$d, %5$s); } } finally { IPS_SemaphoreLeave(%1$s); } }',
+            $key,
+            $instanceId,
+            $variableId,
+            $sequence,
+            $literal,
+            $hasAction ? 'RequestAction' : 'SetValue'
+        );
+    }
+
+    /** Schalter: true ist an. Dimmer: ein Wert über 0 ist an. */
+    public static function isOn(bool|int|float $value): bool
+    {
+        return is_bool($value) ? $value : $value > 0;
+    }
+
+    /**
+     * Bewertet eine Änderung eines Ausgangs. Extern ist sie, wenn der neue Zustand nicht dem Sollwert entspricht
+     * und das Modul den Ausgang nicht kurz zuvor selbst geschaltet hat (Blinken, verzögerte Rückmeldung).
+     */
+    public static function externalChange(
+        bool $automatic,
+        int $phase,
+        bool|int|float $value,
+        bool|int|null $desired,
+        int $nowMs,
+        int $lastSentMs
+    ): string {
+        if (!$automatic) {
+            return self::EXTERNAL_IGNORE;
+        }
+        if ($lastSentMs > 0 && $nowMs - $lastSentMs < self::EXTERNAL_GRACE_MS) {
+            return self::EXTERNAL_IGNORE;
+        }
+        $on = self::isOn($value);
+        if ($desired !== null && self::isOn($desired) === $on) {
+            return self::EXTERNAL_IGNORE;
+        }
+        if ($on && $phase === self::STATE_OFF) {
+            return self::EXTERNAL_START;
+        }
+        if (!$on && $phase !== self::STATE_OFF) {
+            return self::EXTERNAL_STOP;
+        }
+
+        return self::EXTERNAL_IGNORE;
     }
 
     /** Lux-Fenster A..B, Grenzen eingeschlossen. Ohne Messwert ist die Bedingung nicht erfüllt. */

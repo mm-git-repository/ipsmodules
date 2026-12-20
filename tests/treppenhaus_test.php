@@ -117,11 +117,47 @@ check('Halten ohne Bewegung', $S::motionHold(false, true, 20, 30), false);
 check('Halten bei aus', $S::motionHold(true, false, 0, 30), false);
 check('Halten bei Schwelle 0', $S::motionHold(true, true, 1, 0), false);
 
-/* Schreibskript: ein Thread je Ausgang, Rückfall auf SetValue */
-check('Skript Schalter an', $S::writeScript(12345, true), 'try { RequestAction(12345, true); } catch (Throwable $e) { SetValue(12345, true); }');
-check('Skript Schalter aus', $S::writeScript(7, false), 'try { RequestAction(7, false); } catch (Throwable $e) { SetValue(7, false); }');
-check('Skript Dimmer', $S::writeScript(99, 70), 'try { RequestAction(99, 70); } catch (Throwable $e) { SetValue(99, 70); }');
-check('Skript Dimmer 0', $S::writeScript(99, 0), 'try { RequestAction(99, 0); } catch (Throwable $e) { SetValue(99, 0); }');
+/* Schreibskript: ein Thread je Ausgang, schreibt nur mit der neuesten Nummer */
+check(
+    'Skript Schalter an',
+    $S::writeScript(555, 12345, true, 3),
+    "if (IPS_SemaphoreEnter('THS_OUT_12345', 10000)) { try { if (THS_OutputSequence(555, 12345) === 3) { RequestAction(12345, true); } } finally { IPS_SemaphoreLeave('THS_OUT_12345'); } }"
+);
+check(
+    'Skript Dimmer 0',
+    $S::writeScript(555, 99, 0, 1),
+    "if (IPS_SemaphoreEnter('THS_OUT_99', 10000)) { try { if (THS_OutputSequence(555, 99) === 1) { RequestAction(99, 0); } } finally { IPS_SemaphoreLeave('THS_OUT_99'); } }"
+);
+check(
+    'Skript ohne Aktion setzt Wert',
+    $S::writeScript(555, 7, false, 2, false),
+    "if (IPS_SemaphoreEnter('THS_OUT_7', 10000)) { try { if (THS_OutputSequence(555, 7) === 2) { SetValue(7, false); } } finally { IPS_SemaphoreLeave('THS_OUT_7'); } }"
+);
+check('Skript ohne Rückfall bei Aktion', str_contains($S::writeScript(555, 7, true, 2), 'SetValue'), false);
+
+/* An/Aus eines Ausgangs */
+check('isOn true', $S::isOn(true), true);
+check('isOn false', $S::isOn(false), false);
+check('isOn Dimmer 70', $S::isOn(70), true);
+check('isOn Dimmer 0', $S::isOn(0), false);
+check('isOn Dimmer 0.5', $S::isOn(0.5), true);
+
+/* Extern geschaltet: an startet, aus stoppt, eigene Befehle und Automatik aus zählen nicht */
+$OFF = StaircaseLogic::STATE_OFF;
+$TIMER = StaircaseLogic::STATE_TIMER;
+$PERM = StaircaseLogic::STATE_PERMANENT;
+check('extern an bei aus', $S::externalChange(true, $OFF, true, false, 100_000, 10_000), StaircaseLogic::EXTERNAL_START);
+check('extern an ohne Sollwert', $S::externalChange(true, $OFF, true, null, 100_000, 0), StaircaseLogic::EXTERNAL_START);
+check('extern Dimmer an bei aus', $S::externalChange(true, $OFF, 40.0, 0, 100_000, 10_000), StaircaseLogic::EXTERNAL_START);
+check('extern aus bei Timer', $S::externalChange(true, $TIMER, false, true, 100_000, 10_000), StaircaseLogic::EXTERNAL_STOP);
+check('extern aus bei Dauerlicht', $S::externalChange(true, $PERM, 0, 70, 100_000, 10_000), StaircaseLogic::EXTERNAL_STOP);
+check('extern bei Automatik aus', $S::externalChange(false, $OFF, true, false, 100_000, 10_000), StaircaseLogic::EXTERNAL_IGNORE);
+check('Rückmeldung eigener Befehl', $S::externalChange(true, $OFF, true, false, 100_000, 98_000), StaircaseLogic::EXTERNAL_IGNORE);
+check('Grenze Schonzeit', $S::externalChange(true, $OFF, true, false, 100_000, 97_000), StaircaseLogic::EXTERNAL_START);
+check('Wert wie Soll', $S::externalChange(true, $TIMER, true, true, 100_000, 10_000), StaircaseLogic::EXTERNAL_IGNORE);
+check('Dimmer anderer Wert, gleicher Zustand', $S::externalChange(true, $TIMER, 50, 70, 100_000, 10_000), StaircaseLogic::EXTERNAL_IGNORE);
+check('extern aus bei aus', $S::externalChange(true, $OFF, false, true, 100_000, 10_000), StaircaseLogic::EXTERNAL_IGNORE);
+check('extern an bei Timer', $S::externalChange(true, $TIMER, true, false, 100_000, 10_000), StaircaseLogic::EXTERNAL_IGNORE);
 
 echo $failures === 0 ? "OK: {$checks} Prüfungen\n" : "{$failures} von {$checks} Prüfungen fehlgeschlagen\n";
 exit($failures === 0 ? 0 : 1);

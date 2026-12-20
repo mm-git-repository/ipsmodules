@@ -14,7 +14,7 @@ require_once __DIR__ . '/libs/StaircaseLogic.php';
 class Treppenhaussteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 4;
+    private const MODULE_BUILD = 5;
     private const MAX_OUTPUTS = 8;
     private const MAX_TRIGGERS = 8;
     private const TICK_MS = 1000;
@@ -71,7 +71,12 @@ class Treppenhaussteuerung extends IPSModuleStrict
                 $this->UnregisterMessage($senderId, $message);
             }
         }
-        foreach (array_merge($this->triggerVariables('SwitchTriggers'), $this->triggerVariables('MotionTriggers')) as $id) {
+        $watched = array_merge(
+            $this->triggerVariables('SwitchTriggers'),
+            $this->triggerVariables('MotionTriggers'),
+            array_column($this->outputs(), 'variable')
+        );
+        foreach (array_unique($watched) as $id) {
             $this->RegisterMessage($id, VM_UPDATE);
         }
         $lux = $this->luxVariableId();
@@ -81,7 +86,7 @@ class Treppenhaussteuerung extends IPSModuleStrict
 
         $this->SetStatus($this->outputs() === [] ? 201 : 102);
         $this->SetSummary(count($this->outputs()) . ' Ausgang' . (count($this->outputs()) === 1 ? '' : 'e'));
-        $this->evaluate();
+        $this->locked(fn () => $this->evaluate());
     }
 
     public function MessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data): void
@@ -89,12 +94,24 @@ class Treppenhaussteuerung extends IPSModuleStrict
         if ($Message !== VM_UPDATE || !IPS_ObjectExists($SenderID)) {
             return;
         }
+        $this->locked(fn () => $this->handleMessage($SenderID, $Data));
+    }
+
+    /** @param array<int, mixed> $Data */
+    private function handleMessage(int $SenderID, array $Data): void
+    {
         $this->SendDebug('Nachricht', IPS_GetName($SenderID) . ' (' . $SenderID . ') = ' . var_export($Data[0] ?? null, true), 0);
         $value = (bool) ($Data[0] ?? false);
         /* Ohne Änderung kein Auslöser: so löst ein Schalter nur bei der steigenden Flanke aus. */
         $changed = (bool) ($Data[1] ?? true);
         if ($this->luxVariableId() === $SenderID) {
             $this->evaluate();
+            return;
+        }
+        if (in_array($SenderID, array_column($this->outputs(), 'variable'), true)) {
+            if ($changed) {
+                $this->outputChanged($SenderID, $Data[0] ?? false);
+            }
             return;
         }
         /* Öffner (invertiert) melden im Ruhezustand true und beim Drücken false: dann zählt die fallende Flanke. */
@@ -109,6 +126,11 @@ class Treppenhaussteuerung extends IPSModuleStrict
     }
 
     public function RequestAction(string $Ident, mixed $Value): void
+    {
+        $this->locked(fn () => $this->handleAction($Ident, $Value));
+    }
+
+    private function handleAction(string $Ident, mixed $Value): void
     {
         switch ($Ident) {
             case 'Automatic':
@@ -134,17 +156,40 @@ class Treppenhaussteuerung extends IPSModuleStrict
     /** Licht über den Auslöser einschalten oder bei laufender Zeit nachtriggern (siehe Restzeit-Schwelle). */
     public function Trigger(): void
     {
-        $this->fireTrigger('Taste');
+        $this->locked(fn () => $this->fireTrigger('Taste'));
     }
 
     /** Licht sofort aus, Dauerlicht eingeschlossen. */
     public function Off(): void
     {
-        $this->switchOff();
+        $this->locked(fn () => $this->switchOff());
     }
 
     /** Verlängert die laufende Zeit um die Nachlauf-Dauer. */
     public function Extend(): void
+    {
+        $this->locked(fn () => $this->extendTimer());
+    }
+
+    /**
+     * Ein Aufruf zur Zeit je Instanz: Meldungen, Aktionen, Zeitgeber und öffentliche Funktionen laufen in
+     * eigenen Threads und dürfen Endzeit und Sollwerte nicht gegenseitig überschreiben.
+     */
+    private function locked(callable $action): void
+    {
+        $key = 'THS_' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($key, 5000)) {
+            $this->SendDebug('Sperre', 'Zeitüberschreitung, Aufruf übersprungen', 0);
+            return;
+        }
+        try {
+            $action();
+        } finally {
+            IPS_SemaphoreLeave($key);
+        }
+    }
+
+    private function extendTimer(): void
     {
         $now = $this->nowMs();
         $endAt = $this->endAt();
@@ -192,6 +237,42 @@ class Treppenhaussteuerung extends IPSModuleStrict
         $this->evaluate();
     }
 
+    /**
+     * Ein Ausgang hat sich geändert. Hat jemand das Licht außerhalb des Moduls eingeschaltet (z. B. direkt
+     * am LCN-Taster), läuft die volle Nachlaufzeit ohne Lux-Prüfung; ausgeschaltet geht alles aus.
+     */
+    private function outputChanged(int $id, mixed $raw): void
+    {
+        $value = is_bool($raw) ? $raw : (is_numeric($raw) ? $raw + 0 : (bool) $raw);
+        $entry = $this->outputState()[$id] ?? [];
+        $now = $this->nowMs();
+        $decision = StaircaseLogic::externalChange(
+            $this->automatic(),
+            $this->currentPhase($now),
+            $value,
+            $entry['desired'] ?? null,
+            $now,
+            (int) ($entry['sentMs'] ?? 0)
+        );
+        if ($decision === StaircaseLogic::EXTERNAL_START) {
+            $this->SendDebug('Extern', IPS_GetName($id) . ' eingeschaltet: Nachlauf startet', 0);
+            $this->saveEndAt(StaircaseLogic::endAtAfterTrigger($now, $this->ReadPropertyInteger('DurationSec')));
+            $this->evaluate();
+        } elseif ($decision === StaircaseLogic::EXTERNAL_STOP) {
+            $this->SendDebug('Extern', IPS_GetName($id) . ' ausgeschaltet: alles aus', 0);
+            $this->switchOff();
+        }
+    }
+
+    private function currentPhase(int $now): int
+    {
+        if ($this->permanent()) {
+            return StaircaseLogic::STATE_PERMANENT;
+        }
+
+        return $this->endAt() > $now ? StaircaseLogic::STATE_TIMER : StaircaseLogic::STATE_OFF;
+    }
+
     private function switchOff(): void
     {
         $this->saveEndAt(0);
@@ -218,7 +299,7 @@ class Treppenhaussteuerung extends IPSModuleStrict
                 $this->fireTrigger('Kachel');
                 return;
             case 'extend':
-                $this->Extend();
+                $this->extendTimer();
                 return;
             case 'off':
                 $this->switchOff();
@@ -272,15 +353,9 @@ class Treppenhaussteuerung extends IPSModuleStrict
             $blinking = $blinking || ($warn && $output['warn'] === StaircaseLogic::WARN_BLINK);
         }
 
-        if ($this->variableId('LightState') > 0) {
-            $this->SetValue('LightState', $phase);
-        }
-        if ($this->variableId('Countdown') > 0) {
-            $this->SetValue('Countdown', $timerRunning && !$permanent ? StaircaseLogic::remaining($endAt, $now) : 0);
-        }
-        if ($this->variableId('ConditionsMet') > 0) {
-            $this->SetValue('ConditionsMet', $this->conditionsMet());
-        }
+        $this->setIfChanged('LightState', $phase);
+        $this->setIfChanged('Countdown', $timerRunning && !$permanent ? StaircaseLogic::remaining($endAt, $now) : 0);
+        $this->setIfChanged('ConditionsMet', $this->conditionsMet());
 
         if ($endAt <= 0) {
             $interval = 0;
@@ -293,8 +368,24 @@ class Treppenhaussteuerung extends IPSModuleStrict
         $this->pushTile();
     }
 
+    /** Schreibt nur bei Änderung, sonst entstünde jede Sekunde ein Archiv- und Ereigniseintrag. */
+    private function setIfChanged(string $ident, bool|int $value): void
+    {
+        $id = $this->variableId($ident);
+        if ($id > 0 && GetValue($id) !== $value) {
+            $this->SetValue($ident, $value);
+        }
+    }
+
+    /** Laufende Nummer des neuesten Schaltbefehls für einen Ausgang. Das Schreibskript schreibt nur mit dieser Nummer. */
+    public function OutputSequence(int $VariableID): int
+    {
+        return (int) ($this->outputState()[$VariableID]['seq'] ?? 0);
+    }
+
     /**
-     * Schreibt den Sollwert nur, wenn er vom Ist-Wert abweicht. Jeder Schreibvorgang läuft in einem eigenen
+     * Schreibt nur, wenn sich der Sollwert gegenüber dem zuletzt gesendeten ändert; der Ist-Wert zählt nicht,
+     * weil ein älterer Befehl noch unterwegs sein kann. Ausgänge mit Aktion schalten je in einem eigenen
      * Thread (IPS_RunScriptText), damit mehrere Ausgänge parallel und nicht nacheinander schalten.
      */
     private function writeOutput(int $id, bool|int $value): void
@@ -302,13 +393,51 @@ class Treppenhaussteuerung extends IPSModuleStrict
         if ($id <= 0 || !IPS_VariableExists($id)) {
             return;
         }
-        $current = GetValue($id);
-        $same = is_bool($value) ? (bool) $current === $value : (int) $current === $value;
-        if ($same) {
+        $state = $this->outputState();
+        $entry = $state[$id] ?? null;
+        if (is_array($entry) && array_key_exists('desired', $entry) && $entry['desired'] === $value) {
             return;
         }
-        $this->SendDebug('Ausgang', $id . ' = ' . var_export($value, true), 0);
-        IPS_RunScriptText(StaircaseLogic::writeScript($id, $value));
+        $sequence = (int) ($entry['seq'] ?? 0) + 1;
+        $state[$id] = ['desired' => $value, 'seq' => $sequence, 'sentMs' => $this->nowMs()];
+        $this->saveOutputState($state);
+        $this->SendDebug('Ausgang', $id . ' = ' . var_export($value, true) . ' (Nr. ' . $sequence . ')', 0);
+        IPS_RunScriptText(StaircaseLogic::writeScript($this->InstanceID, $id, $value, $sequence, $this->hasAction($id)));
+    }
+
+    /** Variable mit eigener oder Standard-Aktion. VariableCustomAction 1 bedeutet: Aktion abgeschaltet. */
+    private function hasAction(int $id): bool
+    {
+        $variable = IPS_GetVariable($id);
+        $custom = (int) ($variable['VariableCustomAction'] ?? 0);
+        if ($custom === 1) {
+            return false;
+        }
+
+        return $custom > 1 || (int) ($variable['VariableAction'] ?? 0) > 0;
+    }
+
+    /** @return array<int, array{desired?: bool|int, seq?: int, sentMs?: int}> */
+    private function outputState(): array
+    {
+        $state = json_decode($this->GetBuffer('Outputs'), true);
+        if (!is_array($state)) {
+            return [];
+        }
+        $list = [];
+        foreach ($state as $id => $entry) {
+            if (is_array($entry)) {
+                $list[(int) $id] = $entry;
+            }
+        }
+
+        return $list;
+    }
+
+    /** @param array<int, array<string, mixed>> $state */
+    private function saveOutputState(array $state): void
+    {
+        $this->SetBuffer('Outputs', (string) json_encode((object) $state));
     }
 
     /** @return list<array{variable: int, type: int, brightness: int, warn: int}> */

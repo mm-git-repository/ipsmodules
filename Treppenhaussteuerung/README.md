@@ -14,6 +14,13 @@ Schaltet Treppenlicht für eine einstellbare Zeit. Ausgelöst wird durch Schalte
 - **Nachlauf-Taste:** verlängert die laufende Zeit um einen einstellbaren Wert.
 - **Helligkeitsfenster (Lux):** Auslöser wirken nur, wenn der Lux-Wert zwischen Minimum und Maximum liegt. Ein laufendes Licht endet regulär. Ohne Lux-Sensor gilt keine Bedingung.
 - **Dauerlicht:** bleibt an, bis es ausgeschaltet wird. Es umgeht das Lux-Fenster; Bewegung wird dabei ignoriert.
+- **Extern geschaltetes Licht:** Das Modul überwacht die Ausgänge. Schaltet jemand das Licht außerhalb des Moduls ein (z. B. direkt am LCN-Taster), läuft die volle Dauer ohne Lux-Prüfung und alle Ausgänge gehen an. Schaltet jemand es aus, während die Zeit läuft oder Dauerlicht an ist, geht alles aus. Bei ausgeschalteter Automatik bleiben externe Änderungen unbeachtet. Rückmeldungen bis 3 Sekunden nach einem eigenen Schaltbefehl zählen nicht als extern.
+
+## Schalten der Ausgänge
+
+Jeder Ausgang schaltet in einem eigenen Thread, damit mehrere Ausgänge gleichzeitig schalten. Jeder Befehl bekommt eine laufende Nummer; ein Befehl, der von einem neueren überholt wurde, schreibt nicht mehr (`THS_OutputSequence`). Variablen mit Aktion werden über `RequestAction` geschaltet; ein Fehler erscheint im Meldungsfenster. Nur Variablen ohne Aktion werden direkt gesetzt.
+
+Alle Einstiege (Meldungen, Aktionen, Zeitgeber, `THS_Trigger`, `THS_Off`, `THS_Extend`) laufen je Instanz nacheinander. Die Statusvariablen werden nur bei Änderung geschrieben.
 
 ## Variablen
 
