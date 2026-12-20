@@ -23,6 +23,13 @@
                             "width": "auto",
                             "add": 0,
                             "edit": { "type": "SelectVariable" }
+                        },
+                        {
+                            "caption": "Öffner (invertiert)",
+                            "name": "Inverted",
+                            "width": "150px",
+                            "add": false,
+                            "edit": { "type": "CheckBox" }
                         }
                     ]
                 },

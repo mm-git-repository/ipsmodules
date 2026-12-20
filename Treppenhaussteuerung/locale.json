@@ -4,6 +4,7 @@
             "Auslöser": "Triggers",
             "Schalter (steigende Flanke wechselt das Licht)": "Switches (rising edge toggles the light)",
             "Schalter-Variable": "Switch variable",
+            "Öffner (invertiert)": "Normally closed (inverted)",
             "Bewegungsmelder (ja = Auslöser)": "Motion sensors (true = trigger)",
             "Bewegungs-Variable": "Motion variable",
             "Dauer des Lichts": "Light duration",

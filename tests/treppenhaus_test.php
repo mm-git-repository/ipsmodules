@@ -104,5 +104,11 @@ $mix = [$switch, $dim];
 $values = array_map(fn (array $o) => $S::outputValue($o, StaircaseLogic::STATE_PERMANENT, true, 20), $mix);
 check('gemischt Dauerlicht', $values, [true, 70]);
 
+/* Schreibskript: ein Thread je Ausgang, Rückfall auf SetValue */
+check('Skript Schalter an', $S::writeScript(12345, true), 'try { RequestAction(12345, true); } catch (Throwable $e) { SetValue(12345, true); }');
+check('Skript Schalter aus', $S::writeScript(7, false), 'try { RequestAction(7, false); } catch (Throwable $e) { SetValue(7, false); }');
+check('Skript Dimmer', $S::writeScript(99, 70), 'try { RequestAction(99, 70); } catch (Throwable $e) { SetValue(99, 70); }');
+check('Skript Dimmer 0', $S::writeScript(99, 0), 'try { RequestAction(99, 0); } catch (Throwable $e) { SetValue(99, 0); }');
+
 echo $failures === 0 ? "OK: {$checks} Prüfungen\n" : "{$failures} von {$checks} Prüfungen fehlgeschlagen\n";
 exit($failures === 0 ? 0 : 1);

@@ -26,6 +26,17 @@ final class StaircaseLogic
 
     public const MIN_BLINK_MS = 100;
 
+    /**
+     * Skripttext für das Schalten eines Ausgangs. IPS_RunScriptText führt ihn in einem eigenen Thread aus,
+     * so warten mehrere Ausgänge nicht aufeinander. Schlägt die Aktion fehl, wird der Wert direkt gesetzt.
+     */
+    public static function writeScript(int $id, bool|int $value): string
+    {
+        $literal = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+
+        return sprintf('try { RequestAction(%1$d, %2$s); } catch (Throwable $e) { SetValue(%1$d, %2$s); }', $id, $literal);
+    }
+
     /** Lux-Fenster A..B, Grenzen eingeschlossen. Ohne Messwert ist die Bedingung nicht erfüllt. */
     public static function luxOk(?float $lux, float $min, float $max): bool
     {

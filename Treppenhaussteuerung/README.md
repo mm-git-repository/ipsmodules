@@ -6,6 +6,7 @@ Schaltet Treppenlicht für eine einstellbare Zeit. Ausgelöst wird durch Schalte
 
 - **Dauer** des Lichts in Sekunden.
 - **Auslöser:** beliebig viele Schalter (steigende Flanke wechselt das Licht) und Bewegungsmelder (boolesch, ja = Auslöser).
+- **Öffner:** Ein Schalter-Eintrag kann als „Öffner (invertiert)“ markiert werden. Dann zählt die fallende Flanke.
 - **Neustart der Zeit:** Ein Auslöser startet die Zeit nur neu, wenn die Restzeit unter der Schwelle liegt. Sonst läuft die Zeit unverändert weiter.
 - **Schalter bei laufendem Licht:** wechselt das Licht (Ausschalten).
 - **Ausgänge:** bis zu 8 Variablen, je Ausgang Schalter (An/Aus) oder Dimmer (Helligkeit in Prozent). Schalter und Dimmer dürfen gemischt werden.

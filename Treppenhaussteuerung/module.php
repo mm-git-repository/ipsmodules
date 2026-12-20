@@ -14,7 +14,7 @@ require_once __DIR__ . '/libs/StaircaseLogic.php';
 class Treppenhaussteuerung extends IPSModuleStrict
 {
     private const MODULE_VERSION = '1.0';
-    private const MODULE_BUILD = 1;
+    private const MODULE_BUILD = 3;
     private const MAX_OUTPUTS = 8;
     private const MAX_TRIGGERS = 8;
     private const TICK_MS = 1000;
@@ -96,7 +96,9 @@ class Treppenhaussteuerung extends IPSModuleStrict
             $this->evaluate();
             return;
         }
-        if (in_array($SenderID, $this->triggerVariables('SwitchTriggers'), true) && $value && $changed) {
+        /* Öffner (invertiert) melden im Ruhezustand true und beim Drücken false: dann zählt die fallende Flanke. */
+        if (in_array($SenderID, $this->triggerVariables('SwitchTriggers'), true)
+            && $changed && $value !== $this->switchInverted($SenderID)) {
             $this->switchPressed();
             return;
         }
@@ -283,7 +285,10 @@ class Treppenhaussteuerung extends IPSModuleStrict
         $this->pushTile();
     }
 
-    /** Schreibt den Sollwert nur, wenn er vom Ist-Wert abweicht. Schalter und Dimmer laufen über ihre Aktion. */
+    /**
+     * Schreibt den Sollwert nur, wenn er vom Ist-Wert abweicht. Jeder Schreibvorgang läuft in einem eigenen
+     * Thread (IPS_RunScriptText), damit mehrere Ausgänge parallel und nicht nacheinander schalten.
+     */
     private function writeOutput(int $id, bool|int $value): void
     {
         if ($id <= 0 || !IPS_VariableExists($id)) {
@@ -294,12 +299,8 @@ class Treppenhaussteuerung extends IPSModuleStrict
         if ($same) {
             return;
         }
-        try {
-            RequestAction($id, $value);
-        } catch (Throwable $error) {
-            $this->SendDebug('Ausgang', 'Aktion fehlgeschlagen, Wert wird gesetzt: ' . $error->getMessage(), 0);
-            SetValue($id, $value);
-        }
+        $this->SendDebug('Ausgang', $id . ' = ' . var_export($value, true), 0);
+        IPS_RunScriptText(StaircaseLogic::writeScript($id, $value));
     }
 
     /** @return list<array{variable: int, type: int, brightness: int, warn: int}> */
@@ -348,6 +349,22 @@ class Treppenhaussteuerung extends IPSModuleStrict
         return $list;
     }
 
+    /** Öffner-Schalter: Die Zeile mit dieser Variable ist als invertiert markiert. */
+    private function switchInverted(int $id): bool
+    {
+        $rows = json_decode($this->ReadPropertyString('SwitchTriggers'), true);
+        if (!is_array($rows)) {
+            return false;
+        }
+        foreach ($rows as $row) {
+            if (is_array($row) && (int) ($row['Variable'] ?? 0) === $id) {
+                return (bool) ($row['Inverted'] ?? false);
+            }
+        }
+
+        return false;
+    }
+
     private function luxVariableId(): int
     {
         $id = $this->ReadPropertyInteger('LuxVariable');
@@ -391,6 +408,23 @@ class Treppenhaussteuerung extends IPSModuleStrict
     private function saveEndAt(int $endAt): void
     {
         $this->WriteAttributeInteger('EndAt', $endAt);
+    }
+
+    public function GetVisualizationTile(): string
+    {
+        $html = @file_get_contents(__DIR__ . '/web/tile.html');
+        $css = @file_get_contents(__DIR__ . '/web/tile.css');
+        $js = @file_get_contents(__DIR__ . '/web/tile.js');
+        if (!is_string($html) || !is_string($css) || !is_string($js)) {
+            return '<div>Kachel fehlt</div>';
+        }
+        $json = json_encode($this->tilePayload(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS);
+
+        return str_replace(
+            ['{{INLINE_CSS}}', '{{INLINE_JS}}', '{{INITIAL_JSON}}'],
+            [$css, $js, is_string($json) ? $json : '{}'],
+            $html
+        );
     }
 
     private function pushTile(): void

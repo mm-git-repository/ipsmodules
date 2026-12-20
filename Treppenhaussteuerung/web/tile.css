@@ -14,7 +14,7 @@
     width: 100%;
     min-height: 100%;
     box-sizing: border-box;
-    padding: 8px;
+    padding: 6px;
     color: var(--ths-text);
     background: var(--ths-bg);
     border-radius: 12px;
@@ -25,23 +25,23 @@
 .ths-card {
     background: var(--ths-card);
     border-radius: 10px;
-    padding: 10px;
+    padding: 8px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
 }
 
 /* Kopf: Lampe, Phase und Bedingungs-Pille nebeneinander */
 .ths-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ths-bulb {
-    flex: 0 0 40px;
-    height: 40px;
+    flex: 0 0 34px;
+    height: 34px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     background: #2b3a4e;
-    font-size: 22px;
+    font-size: 18px;
     transition: background 0.3s, box-shadow 0.3s;
 }
 .ths-bulb.timer { background: var(--ths-on); box-shadow: 0 0 14px rgba(47, 158, 68, 0.6); }
@@ -62,14 +62,14 @@
 
 /* Countdown und Fortschritt */
 .ths-time {
-    font-size: 2.1rem;
+    font-size: 1.8rem;
     font-weight: 750;
     font-variant-numeric: tabular-nums;
     text-align: center;
     line-height: 1.1;
 }
 .ths-time.muted { color: var(--ths-muted); font-size: 1.25rem; font-weight: 650; }
-.ths-bar { height: 8px; border-radius: 4px; background: #2b3a4e; overflow: hidden; }
+.ths-bar { height: 6px; border-radius: 4px; background: #2b3a4e; overflow: hidden; }
 .ths-bar-fill { height: 100%; width: 0; background: var(--ths-accent); transition: width 0.9s linear; }
 .ths-bar-fill.warning { background: var(--ths-warn); }
 .ths-bar-fill.permanent { background: var(--ths-perm); width: 100%; }
@@ -83,10 +83,10 @@
     appearance: none;
     border: 0;
     border-radius: 8px;
-    min-height: 34px;
-    padding: 0 6px;
+    min-height: 30px;
+    padding: 0 4px;
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 0.82rem;
     font-weight: 650;
     color: var(--ths-text);
     background: var(--ths-button);
