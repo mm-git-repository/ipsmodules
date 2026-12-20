@@ -3219,11 +3219,22 @@ PHP;
     private function runtime(): array
     {
         $path = dirname(HomeDisplayCatalogStore::path()) . DIRECTORY_SEPARATOR . 'runtime.json';
-        if (!is_file($path)) {
-            return [];
+        // Parallel läuft gerade ein Schreibvorgang: kurz warten, sonst würde die Laufzeit leer gelesen und beim
+        // nächsten Speichern (Health, Befehl) ginge der Befehl „update“ und alle Anzeigen verloren.
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            if (!is_file($path)) {
+                return [];
+            }
+            $raw = @file_get_contents($path);
+            if ($raw !== false && $raw !== '') {
+                $data = json_decode($raw, true);
+                if (is_array($data)) {
+                    return $data;
+                }
+            }
+            usleep(20000);
         }
-        $data = json_decode((string) file_get_contents($path), true);
-        return is_array($data) ? $data : [];
+        return [];
     }
 
     /** @param array<string, mixed> $runtime */
@@ -3231,9 +3242,23 @@ PHP;
     {
         $path = dirname(HomeDisplayCatalogStore::path()) . DIRECTORY_SEPARATOR . 'runtime.json';
         $json = json_encode($runtime, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if ($json !== false) {
-            file_put_contents($path, $json, LOCK_EX);
+        if ($json === false) {
+            return;
         }
+        // Erst vollständig in eine eigene Datei schreiben, dann ersetzen: Parallele Anfragen lesen so nie eine
+        // leere oder halb geschriebene Datei (vorher wurde die Datei direkt überschrieben).
+        $temp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (file_put_contents($temp, $json, LOCK_EX) === false) {
+            return;
+        }
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            if (@rename($temp, $path)) {
+                return;
+            }
+            usleep(20000);
+        }
+        @unlink($temp);
+        file_put_contents($path, $json, LOCK_EX);
     }
 
     /** @return array<string, mixed>|null */
