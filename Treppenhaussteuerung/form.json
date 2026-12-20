@@ -1,0 +1,154 @@
+{
+    "elements": [
+        {
+            "type": "Label",
+            "caption": "Schaltet Licht für eine einstellbare Zeit. Auslöser sind Schalter (wechseln bei laufendem Licht) und Bewegungsmelder. Automatik und Lux-Fenster sind Bedingungen für die Auslöser; Dauerlicht umgeht sie."
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Auslöser",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "List",
+                    "name": "SwitchTriggers",
+                    "caption": "Schalter (steigende Flanke wechselt das Licht)",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Schalter-Variable",
+                            "name": "Variable",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": { "type": "SelectVariable" }
+                        }
+                    ]
+                },
+                {
+                    "type": "List",
+                    "name": "MotionTriggers",
+                    "caption": "Bewegungsmelder (ja = Auslöser)",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Bewegungs-Variable",
+                            "name": "Variable",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": { "type": "SelectVariable" }
+                        }
+                    ]
+                },
+                { "type": "NumberSpinner", "name": "DurationSec", "caption": "Dauer des Lichts", "suffix": " s", "minimum": 5, "maximum": 3600 },
+                {
+                    "type": "NumberSpinner",
+                    "name": "RetriggerBelowSec",
+                    "caption": "Neustart der Zeit, wenn Restzeit unter",
+                    "suffix": " s",
+                    "minimum": 0,
+                    "maximum": 3600
+                },
+                { "type": "NumberSpinner", "name": "ExtendSec", "caption": "Nachlauf-Taste verlängert um", "suffix": " s", "minimum": 5, "maximum": 3600 }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Ausgänge",
+            "expanded": true,
+            "items": [
+                {
+                    "type": "List",
+                    "name": "Outputs",
+                    "caption": "Ausgänge",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Variable",
+                            "name": "Variable",
+                            "width": "220px",
+                            "add": 0,
+                            "edit": { "type": "SelectVariable" }
+                        },
+                        {
+                            "caption": "Art",
+                            "name": "Type",
+                            "width": "160px",
+                            "add": 0,
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    { "caption": "Schalten (An/Aus)", "value": 0 },
+                                    { "caption": "Dimmen (Prozent)", "value": 1 }
+                                ]
+                            }
+                        },
+                        {
+                            "caption": "Helligkeit",
+                            "name": "Brightness",
+                            "width": "120px",
+                            "add": 100,
+                            "edit": { "type": "NumberSpinner", "minimum": 0, "maximum": 100, "suffix": " %" }
+                        },
+                        {
+                            "caption": "Vorwarnung",
+                            "name": "Warn",
+                            "width": "200px",
+                            "add": 0,
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    { "caption": "Keine", "value": 0 },
+                                    { "caption": "Blinken", "value": 1 },
+                                    { "caption": "Dimmen (nur Dimmer)", "value": 2 }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Schalter-Ausgänge blinken bei der Vorwarnung, Dimmer blinken oder dimmen auf den Vorwarnwert. Die Reihenfolge ist ohne Bedeutung."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Helligkeit (Lux)",
+            "expanded": false,
+            "items": [
+                { "type": "SelectVariable", "name": "LuxVariable", "caption": "Helligkeitssensor (Lux), leer = ohne Bedingung" },
+                { "type": "NumberSpinner", "name": "LuxMin", "caption": "Licht nur wenn Lux mindestens", "suffix": " lx", "digits": 0, "minimum": 0, "maximum": 200000 },
+                { "type": "NumberSpinner", "name": "LuxMax", "caption": "und höchstens", "suffix": " lx", "digits": 0, "minimum": 0, "maximum": 200000 },
+                {
+                    "type": "Label",
+                    "caption": "Liegt der Wert außerhalb des Fensters, startet kein neuer Auslöser. Läuft das Licht schon, endet es regulär. Dauerlicht gilt unabhängig vom Lux-Wert."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Vorwarnung",
+            "expanded": false,
+            "items": [
+                { "type": "NumberSpinner", "name": "WarnBeforeSec", "caption": "Vorwarnung vor Ende (0 = aus)", "suffix": " s", "minimum": 0, "maximum": 600 },
+                { "type": "NumberSpinner", "name": "WarnBlinkMs", "caption": "Blinktakt (Ein oder Aus)", "suffix": " ms", "minimum": 100, "maximum": 5000 },
+                { "type": "NumberSpinner", "name": "WarnDimValue", "caption": "Dimmwert bei Vorwarnung", "suffix": " %", "minimum": 0, "maximum": 100 }
+            ]
+        }
+    ],
+    "actions": [
+        { "type": "Button", "caption": "Licht ein / nachtriggern", "onClick": "THS_Trigger($id);" },
+        { "type": "Button", "caption": "Nachlauf verlängern", "onClick": "THS_Extend($id);" },
+        { "type": "Button", "caption": "Licht aus", "onClick": "THS_Off($id);" }
+    ],
+    "status": [
+        { "code": 102, "icon": "active", "caption": "Aktiv" },
+        { "code": 201, "icon": "error", "caption": "Kein Ausgang angelegt" }
+    ]
+}

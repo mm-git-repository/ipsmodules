@@ -1,0 +1,495 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/libs/StaircaseLogic.php';
+
+/**
+ * Treppenhaussteuerung: schaltet Licht für eine einstellbare Zeit, ausgelöst durch Schalter oder Bewegung.
+ *
+ * Schalter wechseln bei laufendem Licht (Toggle), Bewegung startet oder verlängert nur unter der Restzeit-Schwelle.
+ * Lux-Fenster und Automatik sind Bedingungen für Auslöser; Dauerlicht umgeht sie. Vor dem Ende blinkt
+ * oder dimmt der Ausgang kurz als Hinweis. Ausgänge: Schalter (An/Aus) oder Dimmer (Prozent).
+ */
+class Treppenhaussteuerung extends IPSModuleStrict
+{
+    private const MODULE_VERSION = '1.0';
+    private const MODULE_BUILD = 1;
+    private const MAX_OUTPUTS = 8;
+    private const MAX_TRIGGERS = 8;
+    private const TICK_MS = 1000;
+
+    public function Create(): void
+    {
+        parent::Create();
+        $this->RegisterPropertyString('SwitchTriggers', '[]');
+        $this->RegisterPropertyString('MotionTriggers', '[]');
+        $this->RegisterPropertyInteger('DurationSec', 120);
+        $this->RegisterPropertyInteger('RetriggerBelowSec', 30);
+        $this->RegisterPropertyInteger('ExtendSec', 60);
+        $this->RegisterPropertyString('Outputs', '[]');
+        $this->RegisterPropertyInteger('LuxVariable', 0);
+        $this->RegisterPropertyFloat('LuxMin', 0.0);
+        $this->RegisterPropertyFloat('LuxMax', 50.0);
+        $this->RegisterPropertyInteger('WarnBeforeSec', 10);
+        $this->RegisterPropertyInteger('WarnBlinkMs', 500);
+        $this->RegisterPropertyInteger('WarnDimValue', 20);
+
+        $this->RegisterAttributeInteger('EndAt', 0);
+
+        $this->RegisterTimer('StairTick', 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'Tick\', \'\');');
+
+        if (method_exists($this, 'SetVisualizationType')) {
+            $this->SetVisualizationType(1);
+        }
+    }
+
+    public function ApplyChanges(): void
+    {
+        parent::ApplyChanges();
+        if (method_exists($this, 'SetVisualizationType')) {
+            $this->SetVisualizationType(1);
+        }
+        $this->ensureProfiles();
+
+        $automaticNew = $this->variableId('Automatic') <= 0;
+        $this->MaintainVariable('Automatic', 'Automatik', VARIABLETYPE_BOOLEAN, '~Switch', 0, true);
+        $this->EnableAction('Automatic');
+        if ($automaticNew) {
+            $this->SetValue('Automatic', true);
+        }
+        $this->MaintainVariable('PermanentLight', 'Dauerlicht', VARIABLETYPE_BOOLEAN, '~Switch', 1, true);
+        $this->EnableAction('PermanentLight');
+        $this->MaintainVariable('LightState', 'Licht-Status', VARIABLETYPE_INTEGER, 'THS.State', 2, true);
+        $this->MaintainVariable('Countdown', 'Sekunden bis Aus', VARIABLETYPE_INTEGER, 'THS.Countdown', 3, true);
+        $this->MaintainVariable('ConditionsMet', 'Bedingungen', VARIABLETYPE_BOOLEAN, 'THS.Conditions', 4, true);
+        $this->MaintainVariable('ModuleVersion', 'Modulversion', VARIABLETYPE_STRING, '', 999, true);
+        $this->SetValue('ModuleVersion', self::MODULE_VERSION . ' (Build ' . self::MODULE_BUILD . ')');
+
+        foreach ($this->GetMessageList() as $senderId => $messages) {
+            foreach ($messages as $message) {
+                $this->UnregisterMessage($senderId, $message);
+            }
+        }
+        foreach (array_merge($this->triggerVariables('SwitchTriggers'), $this->triggerVariables('MotionTriggers')) as $id) {
+            $this->RegisterMessage($id, VM_UPDATE);
+        }
+        $lux = $this->luxVariableId();
+        if ($lux > 0) {
+            $this->RegisterMessage($lux, VM_UPDATE);
+        }
+
+        $this->SetStatus($this->outputs() === [] ? 201 : 102);
+        $this->SetSummary(count($this->outputs()) . ' Ausgang' . (count($this->outputs()) === 1 ? '' : 'e'));
+        $this->evaluate();
+    }
+
+    public function MessageSink(int $TimeStamp, int $SenderID, int $Message, array $Data): void
+    {
+        if ($Message !== VM_UPDATE || !IPS_ObjectExists($SenderID)) {
+            return;
+        }
+        $value = (bool) ($Data[0] ?? false);
+        /* Ohne Änderung kein Auslöser: so löst ein Schalter nur bei der steigenden Flanke aus. */
+        $changed = (bool) ($Data[1] ?? true);
+        if ($this->luxVariableId() === $SenderID) {
+            $this->evaluate();
+            return;
+        }
+        if (in_array($SenderID, $this->triggerVariables('SwitchTriggers'), true) && $value && $changed) {
+            $this->switchPressed();
+            return;
+        }
+        if (in_array($SenderID, $this->triggerVariables('MotionTriggers'), true) && $value) {
+            $this->fireTrigger('Bewegung');
+        }
+    }
+
+    public function RequestAction(string $Ident, mixed $Value): void
+    {
+        switch ($Ident) {
+            case 'Automatic':
+                $this->SetValue('Automatic', $this->flag($Value));
+                $this->evaluate();
+                return;
+            case 'PermanentLight':
+                $this->setPermanent($this->flag($Value));
+                return;
+            case 'Tick':
+                $this->evaluate();
+                return;
+            case 'Tile':
+                $this->tileAction($this->payload($Value));
+                return;
+            case 'Refresh':
+                $this->pushTile();
+                return;
+        }
+        throw new Exception('Unbekannte Aktion: ' . $Ident);
+    }
+
+    /** Licht über den Auslöser einschalten oder bei laufender Zeit nachtriggern (siehe Restzeit-Schwelle). */
+    public function Trigger(): void
+    {
+        $this->fireTrigger('Taste');
+    }
+
+    /** Licht sofort aus, Dauerlicht eingeschlossen. */
+    public function Off(): void
+    {
+        $this->switchOff();
+    }
+
+    /** Verlängert die laufende Zeit um die Nachlauf-Dauer. */
+    public function Extend(): void
+    {
+        $now = $this->nowMs();
+        $endAt = $this->endAt();
+        if ($endAt <= $now) {
+            return;
+        }
+        $this->saveEndAt(StaircaseLogic::extend($endAt, $now, $this->ReadPropertyInteger('ExtendSec')));
+        $this->evaluate();
+    }
+
+    /** Schalter gedrückt: läuft das Licht oder ist Dauerlicht an, geht es aus; sonst startet es. */
+    private function switchPressed(): void
+    {
+        if ($this->permanent() || $this->endAt() > $this->nowMs()) {
+            $this->switchOff();
+            return;
+        }
+        $this->fireTrigger('Schalter');
+    }
+
+    private function fireTrigger(string $source): void
+    {
+        if ($this->permanent()) {
+            $this->SendDebug('Auslöser', $source . ': ignoriert, Dauerlicht ist an', 0);
+            return;
+        }
+        if (!$this->conditionsMet()) {
+            $this->SendDebug('Auslöser', $source . ': ignoriert, Bedingungen nicht erfüllt', 0);
+            return;
+        }
+        $now = $this->nowMs();
+        $endAt = $this->endAt();
+        $timerRunning = $endAt > $now;
+        $action = StaircaseLogic::triggerAction(
+            $timerRunning,
+            StaircaseLogic::remaining($endAt, $now),
+            $this->ReadPropertyInteger('RetriggerBelowSec')
+        );
+        if ($action === StaircaseLogic::TRIGGER_KEEP) {
+            $this->SendDebug('Auslöser', $source . ': Restzeit reicht, keine Änderung', 0);
+            return;
+        }
+        $this->saveEndAt(StaircaseLogic::endAtAfterTrigger($now, $this->ReadPropertyInteger('DurationSec')));
+        $this->SendDebug('Auslöser', $source . ': ' . $action, 0);
+        $this->evaluate();
+    }
+
+    private function switchOff(): void
+    {
+        $this->saveEndAt(0);
+        if ($this->variableId('PermanentLight') > 0) {
+            $this->SetValue('PermanentLight', false);
+        }
+        $this->evaluate();
+    }
+
+    private function setPermanent(bool $on): void
+    {
+        if ($on) {
+            $this->saveEndAt(0);
+        }
+        $this->SetValue('PermanentLight', $on);
+        $this->evaluate();
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function tileAction(array $payload): void
+    {
+        switch ((string) ($payload['action'] ?? '')) {
+            case 'trigger':
+                $this->fireTrigger('Kachel');
+                return;
+            case 'extend':
+                $this->Extend();
+                return;
+            case 'off':
+                $this->switchOff();
+                return;
+            case 'permanent':
+                $this->setPermanent($this->flag($payload['value'] ?? false));
+                return;
+            case 'automatic':
+                $this->SetValue('Automatic', $this->flag($payload['value'] ?? false));
+                $this->evaluate();
+                return;
+            case 'refresh':
+                $this->pushTile();
+                return;
+        }
+        throw new Exception('Unbekannte Kachelaktion.');
+    }
+
+    /**
+     * Gleicht Licht, Anzeige und Zeitgeber mit dem Zustand ab. Ein Aufruf je Sekunde (Zähler) oder im
+     * Blinktakt während der Vorwarnung.
+     */
+    private function evaluate(): void
+    {
+        $now = $this->nowMs();
+        $endAt = $this->endAt();
+        if ($endAt > 0 && $endAt <= $now) {
+            $endAt = 0;
+            $this->saveEndAt(0);
+        }
+        $permanent = $this->permanent();
+        $timerRunning = $endAt > 0;
+        $warnBefore = max(0, $this->ReadPropertyInteger('WarnBeforeSec'));
+        $blinkMs = max(StaircaseLogic::MIN_BLINK_MS, $this->ReadPropertyInteger('WarnBlinkMs'));
+        $dimWarn = $this->ReadPropertyInteger('WarnDimValue');
+        $warn = $timerRunning && !$permanent && StaircaseLogic::warnActive($endAt, $now, $warnBefore);
+        $phase = StaircaseLogic::phase($permanent, $timerRunning, $warn);
+        $blinkOn = $warn ? StaircaseLogic::blinkOn($now, $endAt, $warnBefore, $blinkMs) : true;
+
+        $blinking = false;
+        foreach ($this->outputs() as $output) {
+            $value = StaircaseLogic::outputValue($output, $phase, $blinkOn, $dimWarn);
+            $this->writeOutput($output['variable'], $value);
+            $blinking = $blinking || ($warn && $output['warn'] === StaircaseLogic::WARN_BLINK);
+        }
+
+        if ($this->variableId('LightState') > 0) {
+            $this->SetValue('LightState', $phase);
+        }
+        if ($this->variableId('Countdown') > 0) {
+            $this->SetValue('Countdown', $timerRunning && !$permanent ? StaircaseLogic::remaining($endAt, $now) : 0);
+        }
+        if ($this->variableId('ConditionsMet') > 0) {
+            $this->SetValue('ConditionsMet', $this->conditionsMet());
+        }
+
+        if ($endAt <= 0) {
+            $interval = 0;
+        } elseif ($blinking) {
+            $interval = $blinkMs;
+        } else {
+            $interval = self::TICK_MS;
+        }
+        $this->SetTimerInterval('StairTick', $interval);
+        $this->pushTile();
+    }
+
+    /** Schreibt den Sollwert nur, wenn er vom Ist-Wert abweicht. Schalter und Dimmer laufen über ihre Aktion. */
+    private function writeOutput(int $id, bool|int $value): void
+    {
+        if ($id <= 0 || !IPS_VariableExists($id)) {
+            return;
+        }
+        $current = GetValue($id);
+        $same = is_bool($value) ? (bool) $current === $value : (int) $current === $value;
+        if ($same) {
+            return;
+        }
+        try {
+            RequestAction($id, $value);
+        } catch (Throwable $error) {
+            $this->SendDebug('Ausgang', 'Aktion fehlgeschlagen, Wert wird gesetzt: ' . $error->getMessage(), 0);
+            SetValue($id, $value);
+        }
+    }
+
+    /** @return list<array{variable: int, type: int, brightness: int, warn: int}> */
+    private function outputs(): array
+    {
+        $rows = json_decode($this->ReadPropertyString('Outputs'), true);
+        if (!is_array($rows)) {
+            return [];
+        }
+        $list = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || count($list) >= self::MAX_OUTPUTS) {
+                continue;
+            }
+            $variable = (int) ($row['Variable'] ?? 0);
+            if ($variable <= 0 || !IPS_VariableExists($variable)) {
+                continue;
+            }
+            $type = (int) ($row['Type'] ?? StaircaseLogic::TYPE_SWITCH);
+            $list[] = [
+                'variable' => $variable,
+                'type' => $type === StaircaseLogic::TYPE_DIM ? StaircaseLogic::TYPE_DIM : StaircaseLogic::TYPE_SWITCH,
+                'brightness' => max(0, min(100, (int) ($row['Brightness'] ?? 100))),
+                'warn' => max(0, min(StaircaseLogic::WARN_DIM, (int) ($row['Warn'] ?? StaircaseLogic::WARN_NONE))),
+            ];
+        }
+
+        return $list;
+    }
+
+    /** @return list<int> */
+    private function triggerVariables(string $property): array
+    {
+        $rows = json_decode($this->ReadPropertyString($property), true);
+        if (!is_array($rows)) {
+            return [];
+        }
+        $list = [];
+        foreach ($rows as $row) {
+            $id = is_array($row) ? (int) ($row['Variable'] ?? 0) : 0;
+            if ($id > 0 && IPS_VariableExists($id) && count($list) < self::MAX_TRIGGERS) {
+                $list[] = $id;
+            }
+        }
+
+        return $list;
+    }
+
+    private function luxVariableId(): int
+    {
+        $id = $this->ReadPropertyInteger('LuxVariable');
+
+        return $id > 0 && IPS_VariableExists($id) ? $id : 0;
+    }
+
+    private function luxValue(): ?float
+    {
+        $id = $this->luxVariableId();
+
+        return $id > 0 ? (float) GetValue($id) : null;
+    }
+
+    private function conditionsMet(): bool
+    {
+        return StaircaseLogic::conditionsMet(
+            $this->automatic(),
+            $this->luxVariableId() > 0,
+            $this->luxValue(),
+            $this->ReadPropertyFloat('LuxMin'),
+            $this->ReadPropertyFloat('LuxMax')
+        );
+    }
+
+    private function automatic(): bool
+    {
+        return $this->variableId('Automatic') > 0 && (bool) GetValue($this->variableId('Automatic'));
+    }
+
+    private function permanent(): bool
+    {
+        return $this->variableId('PermanentLight') > 0 && (bool) GetValue($this->variableId('PermanentLight'));
+    }
+
+    private function endAt(): int
+    {
+        return $this->ReadAttributeInteger('EndAt');
+    }
+
+    private function saveEndAt(int $endAt): void
+    {
+        $this->WriteAttributeInteger('EndAt', $endAt);
+    }
+
+    private function pushTile(): void
+    {
+        if (!method_exists($this, 'UpdateVisualizationValue')) {
+            return;
+        }
+        $json = json_encode($this->tilePayload(), JSON_UNESCAPED_UNICODE);
+        if (!is_string($json)) {
+            return;
+        }
+        try {
+            $this->UpdateVisualizationValue($json);
+        } catch (Throwable $error) {
+            $this->SendDebug(__FUNCTION__, $error->getMessage(), 0);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function tilePayload(): array
+    {
+        $now = $this->nowMs();
+        $luxId = $this->luxVariableId();
+
+        return [
+            'name' => IPS_GetName($this->InstanceID),
+            'instanceId' => $this->InstanceID,
+            'phase' => $this->variableId('LightState') > 0 ? (int) GetValue($this->variableId('LightState')) : StaircaseLogic::STATE_OFF,
+            'permanent' => $this->permanent(),
+            'automatic' => $this->automatic(),
+            'conditionsMet' => $this->conditionsMet(),
+            'secondsLeft' => $this->permanent() ? 0 : StaircaseLogic::remaining($this->endAt(), $now),
+            'durationSec' => $this->ReadPropertyInteger('DurationSec'),
+            'extendSec' => $this->ReadPropertyInteger('ExtendSec'),
+            'warnBeforeSec' => $this->ReadPropertyInteger('WarnBeforeSec'),
+            'lux' => $this->luxValue(),
+            'luxConfigured' => $luxId > 0,
+            'luxMin' => $this->ReadPropertyFloat('LuxMin'),
+            'luxMax' => $this->ReadPropertyFloat('LuxMax'),
+            'hasOutputs' => $this->outputs() !== [],
+        ];
+    }
+
+    private function variableId(string $ident): int
+    {
+        $id = @IPS_GetObjectIDByIdent($ident, $this->InstanceID);
+
+        return is_int($id) ? $id : 0;
+    }
+
+    private function nowMs(): int
+    {
+        return (int) round(microtime(true) * 1000);
+    }
+
+    /** Schalterwert aus der Visualisierung; dort kann ein Wahrheitswert auch als Text „false“ ankommen. */
+    private function flag(mixed $value): bool
+    {
+        if (is_string($value)) {
+            return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? false;
+        }
+
+        return (bool) $value;
+    }
+
+    /** @return array<string, mixed> */
+    private function payload(mixed $value): array
+    {
+        if (is_array($value)) {
+            return $value;
+        }
+        $decoded = is_string($value) ? json_decode($value, true) : null;
+
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    private function ensureProfiles(): void
+    {
+        if (!IPS_VariableProfileExists('THS.State')) {
+            IPS_CreateVariableProfile('THS.State', VARIABLETYPE_INTEGER);
+        }
+        IPS_SetVariableProfileIcon('THS.State', 'Bulb');
+        IPS_SetVariableProfileAssociation('THS.State', StaircaseLogic::STATE_OFF, 'Aus', '', 0x9E9E9E);
+        IPS_SetVariableProfileAssociation('THS.State', StaircaseLogic::STATE_TIMER, 'Timer läuft', '', 0x2F9E44);
+        IPS_SetVariableProfileAssociation('THS.State', StaircaseLogic::STATE_WARNING, 'Vorwarnung', '', 0xFFB547);
+        IPS_SetVariableProfileAssociation('THS.State', StaircaseLogic::STATE_PERMANENT, 'Dauerlicht', '', 0x1C7ED6);
+
+        if (!IPS_VariableProfileExists('THS.Countdown')) {
+            IPS_CreateVariableProfile('THS.Countdown', VARIABLETYPE_INTEGER);
+        }
+        IPS_SetVariableProfileIcon('THS.Countdown', 'Clock');
+        IPS_SetVariableProfileText('THS.Countdown', '', ' s');
+        IPS_SetVariableProfileValues('THS.Countdown', 0, 3600, 1);
+
+        if (!IPS_VariableProfileExists('THS.Conditions')) {
+            IPS_CreateVariableProfile('THS.Conditions', VARIABLETYPE_BOOLEAN);
+        }
+        IPS_SetVariableProfileIcon('THS.Conditions', 'Eye');
+        IPS_SetVariableProfileAssociation('THS.Conditions', false, 'Inaktiv', '', 0x9E9E9E);
+        IPS_SetVariableProfileAssociation('THS.Conditions', true, 'Aktiv', '', 0x2F9E44);
+    }
+}

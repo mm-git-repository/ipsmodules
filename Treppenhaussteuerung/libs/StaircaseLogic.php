@@ -1,0 +1,149 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Rechenregeln der Treppenhaussteuerung. Ohne IP-Symcon, damit sie in tests/treppenhaus_test.php geprüft werden können.
+ * Zeiten: Unix-Zeitstempel in Millisekunden. Ausgänge: Schalter als bool, Dimmer als Prozent 0 bis 100.
+ */
+final class StaircaseLogic
+{
+    public const STATE_OFF = 0;
+    public const STATE_TIMER = 1;
+    public const STATE_WARNING = 2;
+    public const STATE_PERMANENT = 3;
+
+    public const TYPE_SWITCH = 0;
+    public const TYPE_DIM = 1;
+
+    public const WARN_NONE = 0;
+    public const WARN_BLINK = 1;
+    public const WARN_DIM = 2;
+
+    public const TRIGGER_START = 'start';
+    public const TRIGGER_RETRIGGER = 'retrigger';
+    public const TRIGGER_KEEP = 'keep';
+
+    public const MIN_BLINK_MS = 100;
+
+    /** Lux-Fenster A..B, Grenzen eingeschlossen. Ohne Messwert ist die Bedingung nicht erfüllt. */
+    public static function luxOk(?float $lux, float $min, float $max): bool
+    {
+        if ($lux === null) {
+            return false;
+        }
+
+        return $lux >= $min && $lux <= $max;
+    }
+
+    /** Automatik ein, und wenn ein Lux-Sensor gewählt ist, liegt der Wert im Fenster. */
+    public static function conditionsMet(bool $automatic, bool $luxConfigured, ?float $lux, float $min, float $max): bool
+    {
+        if (!$automatic) {
+            return false;
+        }
+
+        return !$luxConfigured || self::luxOk($lux, $min, $max);
+    }
+
+    /** Sekunden bis zum Ende, aufgerundet. 0, wenn nichts läuft oder die Zeit abgelaufen ist. */
+    public static function remaining(int $endAtMs, int $nowMs): int
+    {
+        if ($endAtMs <= 0 || $endAtMs <= $nowMs) {
+            return 0;
+        }
+
+        return (int) ceil(($endAtMs - $nowMs) / 1000);
+    }
+
+    /**
+     * Reaktion auf einen Auslöser (Bewegung, Schalter, Taste): Start, wenn das Licht aus ist;
+     * Neustart der Zeit nur, wenn die Restzeit unter dem Schwellwert liegt; sonst unverändert.
+     */
+    public static function triggerAction(bool $timerRunning, int $remainingSec, int $retriggerBelowSec): string
+    {
+        if (!$timerRunning) {
+            return self::TRIGGER_START;
+        }
+        if ($retriggerBelowSec > 0 && $remainingSec < $retriggerBelowSec) {
+            return self::TRIGGER_RETRIGGER;
+        }
+
+        return self::TRIGGER_KEEP;
+    }
+
+    public static function endAtAfterTrigger(int $nowMs, int $durationSec): int
+    {
+        return $nowMs + max(0, $durationSec) * 1000;
+    }
+
+    /** Nachlauf-Taste: verlängert ab dem späteren von Ende und Jetzt. */
+    public static function extend(int $endAtMs, int $nowMs, int $extendSec): int
+    {
+        return max($endAtMs, $nowMs) + max(0, $extendSec) * 1000;
+    }
+
+    /** Vorwarnung läuft in den letzten $warnBeforeSec Sekunden vor dem Ende; 0 schaltet sie ab. */
+    public static function warnActive(int $endAtMs, int $nowMs, int $warnBeforeSec): bool
+    {
+        if ($warnBeforeSec <= 0 || $endAtMs <= 0 || $nowMs >= $endAtMs) {
+            return false;
+        }
+
+        return $nowMs >= $endAtMs - $warnBeforeSec * 1000;
+    }
+
+    public static function phase(bool $permanent, bool $timerRunning, bool $warn): int
+    {
+        if ($permanent) {
+            return self::STATE_PERMANENT;
+        }
+        if ($timerRunning && $warn) {
+            return self::STATE_WARNING;
+        }
+        if ($timerRunning) {
+            return self::STATE_TIMER;
+        }
+
+        return self::STATE_OFF;
+    }
+
+    /** Blinkphase während der Vorwarnung: an und aus im Takt $blinkMs, beginnend mit „an“. */
+    public static function blinkOn(int $nowMs, int $endAtMs, int $warnBeforeSec, int $blinkMs): bool
+    {
+        $start = $endAtMs - $warnBeforeSec * 1000;
+        $elapsed = max(0, $nowMs - $start);
+
+        return intdiv($elapsed, max(self::MIN_BLINK_MS, $blinkMs)) % 2 === 0;
+    }
+
+    /**
+     * Sollwert eines Ausgangs. Schalter: bool. Dimmer: Prozent.
+     *
+     * @param array{type: int, brightness: int, warn: int} $output
+     * @return bool|int
+     */
+    public static function outputValue(array $output, int $phase, bool $blinkOn, int $warnDimValue): bool|int
+    {
+        $dim = $output['type'] === self::TYPE_DIM;
+        $warn = $output['warn'];
+        if (!$dim && $warn === self::WARN_DIM) {
+            $warn = self::WARN_BLINK; /* Schalter können nicht dimmen */
+        }
+        $off = $dim ? 0 : false;
+        if ($phase === self::STATE_OFF) {
+            return $off;
+        }
+        $on = $dim ? max(0, min(100, $output['brightness'])) : true;
+        if ($phase === self::STATE_WARNING) {
+            if ($warn === self::WARN_BLINK) {
+                return $blinkOn ? $on : $off;
+            }
+            if ($warn === self::WARN_DIM) {
+                return max(0, min(100, $warnDimValue));
+            }
+        }
+
+        return $on;
+    }
+}

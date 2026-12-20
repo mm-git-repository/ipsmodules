@@ -1,0 +1,16 @@
+{
+    "id": "{CD1192D8-0A97-409C-BC54-32468D4A008F}",
+    "name": "Treppenhaussteuerung",
+    "type": 3,
+    "vendor": "MM-Modules",
+    "aliases": [
+        "Treppenhaussteuerung",
+        "Treppenhauslicht",
+        "Staircase Control"
+    ],
+    "url": "https://github.com/mm-git-repository/ipsmodules.git",
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "THS"
+}
