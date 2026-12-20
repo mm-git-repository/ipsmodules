@@ -102,6 +102,8 @@ void app_main(void)
     char wlan_line[96];
     snprintf(wlan_line, sizeof(wlan_line), "WLAN verbinden\n%s", ssid);
     homedisplay_ui_status(wlan_line);
-    homedisplay_wifi_start(ssid, password);
+    /* Vor dem WLAN-Start: der Client-Task braucht 12 KB zusammenhängenden internen RAM, den das WLAN danach
+       zerteilt. Er wartet ohnehin in seiner Schleife, bis das WLAN steht. */
     homedisplay_client_start();
+    homedisplay_wifi_start(ssid, password);
 }
