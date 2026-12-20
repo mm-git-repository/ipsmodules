@@ -7,7 +7,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_touch.h"
 
-#define HOMEDISPLAY_FIRMWARE_VERSION "0.6.90"
+#define HOMEDISPLAY_FIRMWARE_VERSION "0.6.91"
 #define HOMEDISPLAY_LCD_H_RES 1024
 #define HOMEDISPLAY_LCD_V_RES 600
 
@@ -24,6 +24,8 @@ void homedisplay_ui_init(esp_lcd_panel_handle_t panel, esp_lcd_touch_handle_t to
 void homedisplay_ui_status(const char *text);
 void homedisplay_ui_set_pairing_code(const char *code);
 void homedisplay_ui_setup_progress(const char *detail);
+/* Hinweiszeile auf dem Startbildschirm (Update-Stand). Leerer Text blendet sie aus. */
+void homedisplay_ui_set_boot_note(const char *text);
 void homedisplay_ui_apply_layout(const char *json);
 bool homedisplay_ui_layout_ready(void);
 void homedisplay_ui_apply_config(const char *json);

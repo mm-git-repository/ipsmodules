@@ -1209,6 +1209,35 @@ static void run_command(cJSON *root)
     }
 }
 
+static bool boot_update_pending(int64_t now);
+static bool boot_note_shown;
+
+/* Zeile für den Startbildschirm: neue Version und, falls sie nicht sofort installiert wird, der Grund.
+   Leer, wenn kein neueres Programm bereitliegt. Die Prüfungen folgen der Reihenfolge in maybe_update(). */
+static void update_note(char *out, size_t length)
+{
+    out[0] = '\0';
+    if (firmware_version[0] == '\0' || version_of(firmware_version) <= version_of(HOMEDISPLAY_FIRMWARE_VERSION)) return;
+    bool forced = update_requested || layout_held || boot_update_pending(esp_timer_get_time());
+    char reason[100];
+    int rssi = rssi_now();
+    if (firmware_sha[0] == '\0' || firmware_signature[0] == '\0') {
+        snprintf(reason, sizeof(reason), "Wartet: automatische Aktualisierung ist aus");
+    } else if (!forced && !maintenance_open()) {
+        snprintf(reason, sizeof(reason), "Wartet auf das Wartungsfenster (%d bis %d Uhr)", maintenance_from, maintenance_to);
+    } else if (rssi < -80) {
+        snprintf(reason, sizeof(reason), "Wartet: WLAN zu schwach (%d dBm, noetig -80)", rssi);
+    } else if (esp_get_free_heap_size() <= 80000) {
+        snprintf(reason, sizeof(reason), "Wartet: zu wenig freier Speicher");
+    } else {
+        snprintf(reason, sizeof(reason), "Wird gleich installiert");
+    }
+    char last[80];
+    recall("upd_fail", last, sizeof(last));
+    snprintf(out, length, "Update %s verfügbar (installiert %s)\n%s%s%s", firmware_version, HOMEDISPLAY_FIRMWARE_VERSION,
+             reason, last[0] ? "\nLetzter Versuch: " : "", last);
+}
+
 static void pull_manifest(char *response, size_t length)
 {
     if (token[0] == '\0') {
@@ -1245,6 +1274,19 @@ static void pull_manifest(char *response, size_t length)
     const char *min_firmware = cJSON_GetStringValue(cJSON_GetObjectItem(layout, "minFirmware"));
     layout_held = min_firmware && version_of(HOMEDISPLAY_FIRMWARE_VERSION) < version_of(min_firmware);
     cJSON_Delete(root);
+    /* Nur beim Start, solange der Startbildschirm steht: Update-Stand einige Sekunden lesbar halten. */
+    if (!boot_note_shown && !homedisplay_ui_layout_ready()) {
+        char note[260];
+        update_note(note, sizeof(note));
+        if (note[0]) {
+            boot_note_shown = true;
+            homedisplay_ui_set_boot_note(note);
+            for (int second = 0; second < 6; second++) {
+                esp_task_wdt_reset();
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
+        }
+    }
     if (next_config[0] && strcmp(next_config, config_sha) != 0) {
         ui_setup("Server verbunden\nLade Einstellungen ...");
         if (request("/v1/config", "GET", NULL, response, length) == ESP_OK) {
@@ -1371,6 +1413,21 @@ static bool boot_update_pending(int64_t now)
         && (now - started_at) < 30 * 60 * 1000000LL;
 }
 
+/* Letzter Grund, warum ein Update nicht lief. Er überlebt den Neustart und erscheint auf dem Startbildschirm.
+   Geschrieben wird nur bei einer Änderung, damit der Flash nicht bei jedem Versuch beschrieben wird. */
+static void remember_update_fail(const char *text)
+{
+    static char saved[80];
+    static bool loaded;
+    if (!loaded) {
+        recall("upd_fail", saved, sizeof(saved));
+        loaded = true;
+    }
+    if (strcmp(saved, text) == 0) return;
+    snprintf(saved, sizeof(saved), "%s", text);
+    remember("upd_fail", saved);
+}
+
 /* Auf neue Programme wird nur alle firmware_check_minutes geprüft. Ist eine neuere Version gefunden, wartet die
    Anzeige auf das Wartungsfenster, ohne erneut zu warten. „update“, ein Neustart und eine zurückgehaltene Ansicht
    gelten sofort: sonst bleibt das Display leer, bis das Fenster aufgeht. */
@@ -1397,6 +1454,7 @@ static void maybe_update(void)
         update_requested = false;
         firmware_newer = false;
         update_error[0] = '\0';
+        remember_update_fail("");
         update_after_boot = false;
         return;
     }
@@ -1406,7 +1464,15 @@ static void maybe_update(void)
         return;
     }
     if (homedisplay_ui_busy() || !link_ok()) {
-        snprintf(update_error, sizeof(update_error), "Aktualisierung zurückgestellt");
+        int rssi = rssi_now();
+        if (rssi < -80) {
+            snprintf(update_error, sizeof(update_error), "Zurückgestellt: WLAN zu schwach (%d dBm)", rssi);
+        } else if (esp_get_free_heap_size() <= 80000) {
+            snprintf(update_error, sizeof(update_error), "Zurückgestellt: zu wenig freier Speicher");
+        } else {
+            snprintf(update_error, sizeof(update_error), "Zurückgestellt: Anzeige in Benutzung");
+        }
+        remember_update_fail(update_error);
         if (layout_held || boot) next_firmware_check = now + 2 * 60 * 1000000LL;
         return;
     }
@@ -1425,7 +1491,8 @@ static void maybe_update(void)
         if (layout_held || boot_update_pending(esp_timer_get_time())) {
             next_firmware_check = esp_timer_get_time() + 2 * 60 * 1000000LL;
         }
-        snprintf(update_error, sizeof(update_error), "Aktualisierung fehlgeschlagen");
+        snprintf(update_error, sizeof(update_error), "Fehlgeschlagen: %s", esp_err_to_name(error));
+        remember_update_fail(update_error);
     }
 }
 

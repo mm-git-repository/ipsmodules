@@ -366,6 +366,7 @@ static lv_obj_t *boot_title;
 static lv_obj_t *boot_detail;
 static lv_obj_t *boot_code;
 static lv_obj_t *boot_footer;
+static lv_obj_t *boot_note;
 static bool boot_screen_active = true;
 static bool boot_layer_on_top;
 static char setup_pair_code[8];
@@ -651,6 +652,18 @@ static void build_boot_layer(lv_obj_t *screen)
     lv_obj_set_style_text_font(boot_detail, &montserrat_bold_36, 0);
     lv_obj_set_style_text_line_space(boot_detail, 10, 0);
     lv_label_set_text(boot_detail, "");
+
+    /* Update-Hinweis beim Start: verfügbare Version und der Grund, falls sie nicht installiert wird. */
+    boot_note = lv_label_create(card);
+    lv_obj_set_width(boot_note, 840);
+    lv_label_set_long_mode(boot_note, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(boot_note, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(boot_note, lv_color_hex(0xFFB547), 0);
+    lv_obj_set_style_text_font(boot_note, &montserrat_bold_28, 0);
+    lv_obj_set_style_text_line_space(boot_note, 6, 0);
+    lv_obj_set_style_pad_top(boot_note, 18, 0);
+    lv_label_set_text(boot_note, "");
+    lv_obj_add_flag(boot_note, LV_OBJ_FLAG_HIDDEN);
 
     boot_footer = lv_label_create(boot_layer);
     lv_obj_set_style_text_color(boot_footer, lv_color_hex(0xAAAAAA), 0);
@@ -5208,6 +5221,20 @@ void homedisplay_ui_setup_progress(const char *detail)
     }
     snprintf(last_boot_title, sizeof(last_boot_title), "Kopplungscode");
     snprintf(last_boot_detail, sizeof(last_boot_detail), "%s", detail);
+    lvgl_port_unlock();
+}
+
+void homedisplay_ui_set_boot_note(const char *text)
+{
+    if (!boot_note || !boot_screen_active) return;
+    if (!ui_client_lock()) return;
+    if (text && text[0]) {
+        label_set_folded(boot_note, text);
+        lv_obj_clear_flag(boot_note, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_label_set_text(boot_note, "");
+        lv_obj_add_flag(boot_note, LV_OBJ_FLAG_HIDDEN);
+    }
     lvgl_port_unlock();
 }
 
