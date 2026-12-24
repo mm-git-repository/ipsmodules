@@ -209,6 +209,27 @@
                     "name": "ShowGridTotalButton",
                     "caption": "Netzbezug heute",
                     "onClick": "SMAPX_ToggleDisplayOptionFromForm($id, 'ShowGridTotal');"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "name": "ShowHolidaysButton",
+                            "caption": "Feiertags-Deko",
+                            "onClick": "SMAPX_ToggleDisplayOptionFromForm($id, 'ShowHolidays');"
+                        },
+                        {
+                            "type": "Button",
+                            "name": "HolidayPreviewButton",
+                            "caption": "Deko-Vorschau",
+                            "onClick": "SMAPX_CycleHolidayPreviewFromForm($id);"
+                        }
+                    ]
                 }
             ]
         },

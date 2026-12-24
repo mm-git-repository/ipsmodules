@@ -6,9 +6,9 @@ class PIXOOEnergyViewer extends IPSModuleStrict
 {
     private const LIBRARY_ID = '{078F2CCC-248B-E9F8-37A2-89E15868706B}';
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
-    private const MODULE_VERSION = '1.9';
+    private const MODULE_VERSION = '1.10';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 70;
+    private const MODULE_BUILD = 71;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -1336,6 +1336,12 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $kwhPres = $usePresArray ? ['PROFILE' => 'SMAPX.kWh'] : 'SMAPX.kWh';
         $this->RegisterVariableFloat('HouseDayKwh', 'Hausverbrauch heute', $kwhPres, 17);
         $this->RegisterVariableFloat('GridDayKwh', 'Netzbezug heute', $kwhPres, 18);
+        $freshHolidays = $this->moduleVariableMissing('ShowHolidays');
+        $this->RegisterVariableBoolean('ShowHolidays', 'Feiertags-Deko anzeigen', $switchPres, 19);
+        $this->EnableAction('ShowHolidays');
+        if ($freshHolidays) {
+            $this->SetValue('ShowHolidays', true);
+        }
     }
 
     private static function ensureKwhProfile(): void
@@ -1443,6 +1449,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $on = $this->displayOption($ident);
             $this->setFormButtonState($elements, $button, ($on ? '✔ ' : '') . $caption, true);
         }
+        $this->setFormButtonState($elements, 'HolidayPreviewButton', $this->holidayPreviewButtonCaption(), true);
         $format = $this->displayDateFormat();
         foreach ($this->dateFormatLabels() as $index => $label) {
             $selected = $format === $index;
@@ -1457,6 +1464,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->UpdateFormField($button, 'caption', ($on ? '✔ ' : '') . $caption);
             $this->UpdateFormField($button, 'enabled', true);
         }
+        $this->UpdateFormField('HolidayPreviewButton', 'caption', $this->holidayPreviewButtonCaption());
+        $this->UpdateFormField('HolidayPreviewButton', 'enabled', true);
         $format = $this->displayDateFormat();
         foreach ($this->dateFormatLabels() as $index => $label) {
             $selected = $format === $index;
@@ -1475,6 +1484,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'ShowDateButton' => ['ShowDate', 'Datum'],
             'ShowHouseTotalButton' => ['ShowHouseTotal', 'Hausverbrauch heute'],
             'ShowGridTotalButton' => ['ShowGridTotal', 'Netzbezug heute'],
+            'ShowHolidaysButton' => ['ShowHolidays', 'Feiertags-Deko'],
             'FlowAnimationButton' => ['FlowAnimation', 'Flussanimation'],
         ];
     }
@@ -1494,11 +1504,40 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** Formular-Knopf schaltet den Schalter um und schickt das Bild sofort neu. */
     public function ToggleDisplayOptionFromForm(string $ident): void
     {
-        if (!in_array($ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal', 'FlowAnimation'], true)) {
+        if (!in_array($ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal', 'ShowHolidays', 'FlowAnimation'], true)) {
             return;
         }
         $this->setDisplayOption($ident, !$this->displayOption($ident));
         $this->refreshDisplayOptionForm();
+    }
+
+    /** Formular-Knopf schaltet die Feiertags-Motive unabhängig vom Datum durch und danach zurück auf Automatik. */
+    public function CycleHolidayPreviewFromForm(): void
+    {
+        $order = self::holidayPreviewOrder();
+        $current = trim($this->GetBuffer('HolidayPreviewTheme'));
+        $index = array_search($current, $order, true);
+        if ($index === false) {
+            $next = $order[0];
+        } elseif ($index + 1 < count($order)) {
+            $next = $order[$index + 1];
+        } else {
+            $next = '';
+        }
+        $this->SetBuffer('HolidayPreviewTheme', $next);
+        $this->refreshDisplayOptionForm();
+        $this->repaintAfterDisplayOptionChange();
+    }
+
+    private function holidayPreviewButtonCaption(): string
+    {
+        $preview = trim($this->GetBuffer('HolidayPreviewTheme'));
+        if ($preview === '') {
+            return 'Deko-Vorschau';
+        }
+        $labels = self::holidayThemeLabels();
+
+        return 'Deko-Vorschau: ' . ($labels[$preview] ?? $preview);
     }
 
     /** Formular-Knopf wählt das Datumsformat und schickt das Bild sofort neu. */
@@ -1545,7 +1584,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->setFlowAnimation((bool) $Value);
             return;
         }
-        if (in_array($Ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal'], true)) {
+        if (in_array($Ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal', 'ShowHolidays'], true)) {
             $this->setDisplayOption($Ident, (bool) $Value);
             return;
         }
@@ -3978,6 +4017,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'date' => $this->readPixooDateText(),
             'houseDay' => $this->dayKwhText('ShowHouseTotal', 'HouseDayKwh'),
             'gridDay' => $this->dayKwhText('ShowGridTotal', 'GridDayKwh'),
+            'holiday' => $this->readPixooHolidayTheme(),
         ];
         if ($this->readConfiguredPropertyBoolean('PixooShowSmardPrice')) {
             $shown['smard'] = $this->getSmardEurPerMwhForDisplay();
@@ -4019,6 +4059,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'date' => isset($decoded['date']) ? (string) $decoded['date'] : '',
             'houseDay' => isset($decoded['houseDay']) ? (string) $decoded['houseDay'] : '',
             'gridDay' => isset($decoded['gridDay']) ? (string) $decoded['gridDay'] : '',
+            'holiday' => isset($decoded['holiday']) ? (string) $decoded['holiday'] : '',
         ];
     }
 
@@ -4064,6 +4105,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             (string) ($values['date'] ?? ''),
             (string) ($values['houseDay'] ?? ''),
             (string) ($values['gridDay'] ?? ''),
+            (string) ($values['holiday'] ?? ''),
         ];
         if ($this->readConfiguredPropertyBoolean('PixooShowSmardPrice')) {
             $smard = array_key_exists('smard', $values) ? $values['smard'] : $this->getSmardEurPerMwhForDisplay();
@@ -4335,6 +4377,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             '..WWWWWDDWW..',
             '..WWWWWDDWW..',
         ], ['R' => 0xc83c28, 'W' => 0xc8c8c8, 'C' => 0x50a0e6, 'D' => 0x785028]);
+        $this->paintHolidayDecoration($px, (string) ($values['holiday'] ?? ''), $phase);
 
         $this->paintWeatherIcon($px, (string) ($values['weather'] ?? ''));
         $tempText = (string) ($values['temp'] ?? '');
@@ -4486,6 +4529,427 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         }
 
         return $weekday . ' ' . $core;
+    }
+
+    /** @return list<string> */
+    private static function holidayPreviewOrder(): array
+    {
+        return [
+            'christmas',
+            'advent4',
+            'newyeareve',
+            'newyear',
+            'valentine',
+            'easter',
+            'laborday',
+            'ascension',
+            'pentecost',
+            'corpuschristi',
+            'assumption',
+            'unity',
+            'halloween',
+            'allsaints',
+            'penitence',
+        ];
+    }
+
+    /** @return array<string, string> */
+    private static function holidayThemeLabels(): array
+    {
+        return [
+            'advent1' => '1. Advent',
+            'advent2' => '2. Advent',
+            'advent3' => '3. Advent',
+            'advent4' => '4. Advent',
+            'christmas' => 'Weihnachten',
+            'newyeareve' => 'Silvester',
+            'newyear' => 'Neujahr',
+            'valentine' => 'Valentinstag',
+            'easter' => 'Ostern',
+            'laborday' => '1. Mai',
+            'ascension' => 'Himmelfahrt',
+            'pentecost' => 'Pfingsten',
+            'corpuschristi' => 'Fronleichnam',
+            'assumption' => 'Mariä Himmelfahrt',
+            'unity' => '3. Oktober',
+            'halloween' => 'Halloween',
+            'allsaints' => 'Allerheiligen',
+            'penitence' => 'Buß- und Bettag',
+        ];
+    }
+
+    /** Feiertags-Theme für den Grafikmodus, oder '' wenn ausgeschaltet / kein Feiertag. */
+    private function readPixooHolidayTheme(): string
+    {
+        if (!$this->displayOption('ShowHolidays')) {
+            return '';
+        }
+        $preview = trim($this->GetBuffer('HolidayPreviewTheme'));
+        if ($preview !== '' && array_key_exists($preview, self::holidayThemeLabels())) {
+            return $preview;
+        }
+
+        return self::resolveHolidayTheme();
+    }
+
+    /**
+     * Ermittelt das Feiertags-Theme (bundesweit alle gesetzlichen Feiertage + Saison-Vorlauf + Bonus-Themen).
+     * 31.10. ist immer Halloween; fällt Himmelfahrt auf den 01.05., gewinnt der 1. Mai.
+     */
+    public static function resolveHolidayTheme(?int $timestamp = null): string
+    {
+        $ts = $timestamp ?? time();
+        $year = (int) date('Y', $ts);
+        $month = (int) date('n', $ts);
+        $day = (int) date('j', $ts);
+        $ymd = sprintf('%04d%02d%02d', $year, $month, $day);
+
+        // Feste Daten mit fester Priorität
+        if ($month === 1 && $day === 1) {
+            return 'newyear';
+        }
+        if ($month === 2 && $day === 14) {
+            return 'valentine';
+        }
+        if ($month === 5 && $day === 1) {
+            return 'laborday';
+        }
+        if ($month === 8 && $day === 15) {
+            return 'assumption';
+        }
+        if ($month === 10 && $day === 3) {
+            return 'unity';
+        }
+        if ($month === 10 && $day === 31) {
+            return 'halloween';
+        }
+        if ($month === 11 && $day === 1) {
+            return 'allsaints';
+        }
+        if ($month === 12 && $day >= 24 && $day <= 26) {
+            return 'christmas';
+        }
+        if ($month === 12 && ($day === 30 || $day === 31)) {
+            return 'newyeareve';
+        }
+
+        // Bewegliche Feiertage rund um Ostern (DST-sicher über Mittag)
+        $easter = self::easterSundayTimestamp($year);
+        $todayNoon = mktime(12, 0, 0, $month, $day, $year);
+        if ($todayNoon !== false) {
+            $diffDays = (int) round(($todayNoon - $easter) / 86400);
+            if ($diffDays >= -3 && $diffDays <= 1) {
+                return 'easter';
+            }
+            if ($diffDays === 39) {
+                return 'ascension';
+            }
+            if ($diffDays === 49 || $diffDays === 50) {
+                return 'pentecost';
+            }
+            if ($diffDays === 60) {
+                return 'corpuschristi';
+            }
+        }
+
+        // 1. Advent & Buß- und Bettag (11 Tage vor dem 1. Advent)
+        $firstAdvent = self::firstAdventTimestamp($year);
+        if ($todayNoon !== false) {
+            $adventDiff = (int) round(($todayNoon - $firstAdvent) / 86400);
+            if ($adventDiff === -11) {
+                return 'penitence';
+            }
+            if ($adventDiff >= 0 && $ymd <= sprintf('%04d1223', $year)) {
+                $candles = min(4, intdiv($adventDiff, 7) + 1);
+
+                return 'advent' . $candles;
+            }
+        }
+
+        return '';
+    }
+
+    /** Ostersonntag (12:00 Lokalzeit) nach Gauß/Meeus ohne PHP-calendar-Extension. */
+    private static function easterSundayTimestamp(int $year): int
+    {
+        $a = $year % 19;
+        $b = intdiv($year, 100);
+        $c = $year % 100;
+        $d = intdiv($b, 4);
+        $e = $b % 4;
+        $f = intdiv($b + 8, 25);
+        $g = intdiv($b - $f + 1, 3);
+        $h = (19 * $a + $b - $d - $g + 15) % 30;
+        $i = intdiv($c, 4);
+        $k = $c % 4;
+        $l = (32 + 2 * $e + 2 * $i - $h - $k) % 7;
+        $m = intdiv($a + 11 * $h + 22 * $l, 451);
+        $month = intdiv($h + $l - 7 * $m + 114, 31);
+        $day = (($h + $l - 7 * $m + 114) % 31) + 1;
+
+        return (int) mktime(12, 0, 0, $month, $day, $year);
+    }
+
+    /** 1. Advent (12:00 Lokalzeit): 4. Sonntag vor dem 25.12. */
+    private static function firstAdventTimestamp(int $year): int
+    {
+        $xmas = (int) mktime(12, 0, 0, 12, 25, $year);
+        $dow = (int) date('N', $xmas); // 1=Mo .. 7=So
+        $fourthAdventOffset = $dow === 7 ? 7 : $dow;
+
+        return $xmas - ($fourthAdventOffset + 21) * 86400;
+    }
+
+    /**
+     * Zeichnet kleine Feiertags-Designelemente auf/neben das Haus (x=26..38, y=45..55)
+     * bzw. in freie Himmelsbereiche, ohne Zahlen oder Icons zu überdecken.
+     *
+     * @param list<int> $px
+     */
+    private function paintHolidayDecoration(array &$px, string $theme, ?int $phase): void
+    {
+        if ($theme === '') {
+            return;
+        }
+        if (str_starts_with($theme, 'advent')) {
+            $candles = max(1, min(4, (int) substr($theme, 6)));
+            // Adventskranz rechts neben dem Haus (x=40..48, y=48..55)
+            $this->flowSprite($px, 40, 51, [
+                '..GGGGG..',
+                '.GGRGRGG.',
+                'GGRGGGGRG',
+                '.GGGGGGG.',
+                '..GGGGG..',
+            ], ['G' => 0x1e8c32, 'R' => 0xdc2828]);
+            $candleXs = [41, 43, 45, 47];
+            for ($i = 0; $i < 4; $i++) {
+                $cx = $candleXs[$i];
+                $lit = $i < $candles;
+                $this->flowSet($px, $cx, 50, $lit ? 0xdc2828 : 0x555555);
+                $this->flowSet($px, $cx, 49, $lit ? 0xffdc32 : 0x444444);
+                if ($lit && ($phase === null || (($phase + $i) % 2 === 0))) {
+                    $this->flowSet($px, $cx, 48, 0xffaa00);
+                }
+            }
+            return;
+        }
+
+        switch ($theme) {
+            case 'christmas':
+                // Zipfelmütze auf dem Hausdach (x=28..37, y=40..46)
+                $this->flowSprite($px, 28, 40, [
+                    '....RRR...',
+                    '...RRRRR..',
+                    '..RRRR.RW.',
+                    '.RRRR..WW.',
+                    '.RRRRR....',
+                    'WWWWWWW...',
+                ], ['R' => 0xdc1e1e, 'W' => 0xf5f5f5]);
+                // Kleiner Tannenbaum rechts neben dem Haus (x=41..47, y=47..55)
+                $this->flowSprite($px, 41, 47, [
+                    '...Y...',
+                    '...G...',
+                    '..GGG..',
+                    '..GRG..',
+                    '.GGGGG.',
+                    '.GBGGG.',
+                    'GGGGGGG',
+                    '...T...',
+                    '...T...',
+                ], ['G' => 0x1e8c32, 'Y' => 0xffdc32, 'R' => 0xff3232, 'B' => 0x50a0ff, 'T' => 0x785028]);
+                // Funkelnde Lichterkette am Dachrand (y=50)
+                $lights = [0xff3232, 0xffdc32, 0x32dc32, 0x50a0ff];
+                $offset = $phase ?? 0;
+                foreach ([27, 29, 31, 33, 35, 37] as $idx => $lx) {
+                    $col = $lights[($idx + $offset) % count($lights)];
+                    if ($phase !== null && (($idx + $phase) % 2 === 1)) {
+                        $col = 0xffffff;
+                    }
+                    $this->flowSet($px, $lx, 50, $col);
+                }
+                break;
+
+            case 'newyeareve':
+                // Zwei Feuerwerks-Bursts in den freien oberen Himmelsbereichen
+                $burst = [
+                    '...Y...',
+                    '.R.Y.B.',
+                    '..YYY..',
+                    'GGYWWGG',
+                    '..YYY..',
+                    '.B.Y.R.',
+                    '...Y...',
+                ];
+                $pal1 = ['Y' => 0xffdc32, 'R' => 0xff3264, 'B' => 0x50c8ff, 'G' => 0x50ff64, 'W' => 0xffffff];
+                $pal2 = ['Y' => 0xff64dc, 'R' => 0xffdc32, 'B' => 0x50ff96, 'G' => 0x50a0ff, 'W' => 0xffffff];
+                $this->flowSprite($px, 14, 14, $burst, $pal1);
+                $this->flowSprite($px, 43, 14, $burst, $pal2);
+                break;
+
+            case 'newyear':
+                // Jahreszahl ('27) in Gold rechts neben dem Haus + kleiner Stern
+                $yy = "'" . date('y');
+                $this->flowText($px, $yy, 41, 49, 'l', 0xffdc32);
+                $this->flowSet($px, 46, 46, 0xffffff);
+                $this->flowSet($px, 45, 47, 0xffdc32);
+                $this->flowSet($px, 47, 47, 0xffdc32);
+                break;
+
+            case 'valentine':
+                // Rotes Herz rechts neben dem Haus
+                $this->flowSprite($px, 41, 48, [
+                    '.RR.RR.',
+                    'RRRRRRR',
+                    'RRRRRRR',
+                    '.RRRRR.',
+                    '..RRR..',
+                    '...R...',
+                ], ['R' => 0xff2850]);
+                break;
+
+            case 'easter':
+                // Hasenohren auf dem Hausdach
+                $this->flowSprite($px, 29, 40, [
+                    '.W...W.',
+                    '.WP.PW.',
+                    '.WP.PW.',
+                    '.WP.PW.',
+                    '.WW.WW.',
+                ], ['W' => 0xf0f0f0, 'P' => 0xff8cb4]);
+                // Zwei bunte Ostereier rechts neben dem Haus
+                $this->flowSprite($px, 41, 51, [
+                    '.Y...B.',
+                    'YYY.BBB',
+                    'YRY.BGB',
+                    'YYY.BBB',
+                    '.Y...B.',
+                ], ['Y' => 0xffdc32, 'R' => 0xff4664, 'B' => 0x50a0ff, 'G' => 0x50dc64]);
+                break;
+
+            case 'laborday':
+                // Kleiner Maibaum (blau/weißer Stamm + grüner Kranz) rechts neben dem Haus
+                $this->flowSprite($px, 41, 45, [
+                    '..GGG..',
+                    '.GGRGG.',
+                    '..GGG..',
+                    '...B...',
+                    '...W...',
+                    '...B...',
+                    '...W...',
+                    '...B...',
+                    '...W...',
+                    '..GGG..',
+                ], ['G' => 0x28a03c, 'R' => 0xff3232, 'B' => 0x3282ff, 'W' => 0xf0f0f0]);
+                break;
+
+            case 'ascension':
+                // Kleine Wolke über dem Dach + Maßkrug rechts neben dem Haus
+                $this->flowSprite($px, 36, 40, [
+                    '..WWW..',
+                    '.WWWWW.',
+                    'WWWWWWW',
+                ], ['W' => 0xdce6f5]);
+                $this->flowSprite($px, 41, 49, [
+                    '.WWWW..',
+                    '.YYYYG.',
+                    '.YYYY.G',
+                    '.YYYYG.',
+                    '.YYYY..',
+                    '.GGGG..',
+                ], ['W' => 0xffffff, 'Y' => 0xffb41e, 'G' => 0xc8c8c8]);
+                break;
+
+            case 'pentecost':
+                // Kleine Pfingstflamme rechts neben dem Haus
+                $this->flowSprite($px, 42, 47, [
+                    '..R..',
+                    '.ROR.',
+                    '.OYO.',
+                    'ROYYR',
+                    '.OYO.',
+                    '..O..',
+                ], ['R' => 0xff321e, 'O' => 0xff8c1e, 'Y' => 0xffe650]);
+                break;
+
+            case 'corpuschristi':
+                // Kleines Kirchenbanner mit Kreuz rechts neben dem Haus
+                $this->flowSprite($px, 41, 47, [
+                    'YYYYY',
+                    'RRYRR',
+                    'RYYYR',
+                    'RRYRR',
+                    'RRYRR',
+                    '.RRR.',
+                    '..R..',
+                ], ['Y' => 0xffdc32, 'R' => 0xc82828]);
+                break;
+
+            case 'assumption':
+                // Kleiner Blumenstrauß rechts neben dem Haus
+                $this->flowSprite($px, 41, 48, [
+                    '.R.Y.B.',
+                    'RRYYBBB',
+                    '.R.Y.B.',
+                    '..GGG..',
+                    '...G...',
+                    '..GGG..',
+                ], ['R' => 0xff4664, 'Y' => 0xffdc32, 'B' => 0x50a0ff, 'G' => 0x28a03c]);
+                break;
+
+            case 'unity':
+                // Schwarz-Rot-Gold-Fähnchen auf dem Hausdach
+                $this->flowSprite($px, 34, 40, [
+                    'PSSSS',
+                    'PRRRR',
+                    'PYYYY',
+                    'P....',
+                    'P....',
+                ], ['P' => 0xc8c8c8, 'S' => 0x282828, 'R' => 0xdc1e1e, 'Y' => 0xffcc00]);
+                break;
+
+            case 'halloween':
+                // Kürbis mit Gesicht rechts neben dem Haus + kleine Fledermaus über dem Dach
+                $this->flowSprite($px, 41, 49, [
+                    '...G...',
+                    '.OOOOO.',
+                    'OYOOOYO',
+                    'OOOOOOO',
+                    'OOYYYOO',
+                    '.OOOOO.',
+                ], ['G' => 0x28a032, 'O' => 0xff7814, 'Y' => 0xffe632]);
+                $this->flowSprite($px, 36, 40, [
+                    'B...B',
+                    'BBBBB',
+                    '.B.B.',
+                ], ['B' => 0x9650dc]);
+                break;
+
+            case 'allsaints':
+                // Gedenkkerze rechts neben dem Haus
+                $this->flowSprite($px, 42, 47, [
+                    '..Y..',
+                    '.YOY.',
+                    '..W..',
+                    '.WWW.',
+                    '.WWW.',
+                    '.WWW.',
+                    '.WWW.',
+                    '.GGG.',
+                ], ['Y' => 0xffdc32, 'O' => 0xff8c1e, 'W' => 0xe6e6e6, 'G' => 0x8c8c8c]);
+                break;
+
+            case 'penitence':
+                // Kleine Kirchenglocke rechts neben dem Haus
+                $this->flowSprite($px, 41, 48, [
+                    '...Y...',
+                    '..YYY..',
+                    '.YYYYY.',
+                    '.YYYYY.',
+                    'YYYYYYY',
+                    '...O...',
+                ], ['Y' => 0xffc832, 'O' => 0xc8781e]);
+                break;
+        }
     }
 
     /** @param list<int> $px */

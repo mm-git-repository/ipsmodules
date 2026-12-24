@@ -94,7 +94,12 @@
             "Netzbezug heute": "Netzbezug heute",
             "✔ Netzbezug heute": "✔ Netzbezug heute",
             "Hausverbrauch heute anzeigen": "Hausverbrauch heute anzeigen",
-            "Netzbezug heute anzeigen": "Netzbezug heute anzeigen"
+            "Netzbezug heute anzeigen": "Netzbezug heute anzeigen",
+            "Feiertags-Deko": "Feiertags-Deko",
+            "✔ Feiertags-Deko": "✔ Feiertags-Deko",
+            "Feiertags-Deko anzeigen": "Feiertags-Deko anzeigen",
+            "Deko-Vorschau": "Deko-Vorschau",
+            "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.": "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik."
         },
         "de_DE": {
             "Vorschau": "Vorschau",
@@ -190,7 +195,12 @@
             "Netzbezug heute": "Netzbezug heute",
             "✔ Netzbezug heute": "✔ Netzbezug heute",
             "Hausverbrauch heute anzeigen": "Hausverbrauch heute anzeigen",
-            "Netzbezug heute anzeigen": "Netzbezug heute anzeigen"
+            "Netzbezug heute anzeigen": "Netzbezug heute anzeigen",
+            "Feiertags-Deko": "Feiertags-Deko",
+            "✔ Feiertags-Deko": "✔ Feiertags-Deko",
+            "Feiertags-Deko anzeigen": "Feiertags-Deko anzeigen",
+            "Deko-Vorschau": "Deko-Vorschau",
+            "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.": "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik."
         }
     }
 }
