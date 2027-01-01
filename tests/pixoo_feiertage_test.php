@@ -31,6 +31,11 @@ class IPSModuleStrict
         return $this->variables[$ident] ?? false;
     }
 
+    public function ReadPropertyString(string $name): string
+    {
+        return (string) ($GLOBALS['configuration'][$name] ?? '');
+    }
+
     public function SendDebug(string $a, string $b, int $c): void
     {
     }
@@ -41,6 +46,20 @@ $GLOBALS['configuration'] = ['PixooShowSmardPrice' => true, 'PixooSmardShowUnit'
 function IPS_GetConfiguration(int $id): string
 {
     return (string) json_encode($GLOBALS['configuration']);
+}
+
+function IPS_SetProperty(int $id, string $name, mixed $value): bool
+{
+    $GLOBALS['configuration'][$name] = $value;
+
+    return true;
+}
+
+$kernelDir = sys_get_temp_dir() . '/pixoo_test_' . getmypid();
+mkdir($kernelDir);
+function IPS_GetKernelDir(): string
+{
+    return $GLOBALS['kernelDir'];
 }
 
 require __DIR__ . '/../PIXOOEnergyViewer/module.php';
@@ -132,10 +151,44 @@ check('28.02. im Schaltjahr', [], PixooHolidays::birthdaysOn($list, noon('2028-0
 check('zwei am selben Tag', [['name' => 'ANNA-LENA', 'age' => 37], ['name' => 'MAX', 'age' => 0]], PixooHolidays::birthdaysOn($list, noon('2027-07-07')));
 check('Geburtsjahr in der Zukunft', 0, PixooHolidays::birthdaysOn($list, noon('1980-07-07'))[0]['age']);
 
-foreach (['' => [], 'kein json' => [], '[]' => []] as $raw => $expected) {
+foreach (['' => $defaults, 'kein json' => [], '[]' => []] as $raw => $expected) {
     $GLOBALS['configuration']['Birthdays'] = $raw;
     check('Liste "' . $raw . '"', $expected, call($module, 'readBirthdays'));
 }
+
+// ---------------------------------------------------------------- Sicherung über Modulupdates
+/** Ein ApplyChanges-Lauf. $reload = Modul neu geladen, Puffer leer. Rückgabe: Liste danach. */
+function applyBirthdays(object $module, string $configured, bool $reload, bool $userChange): string
+{
+    if ($reload) {
+        $module->buffers = [];
+    }
+    $GLOBALS['configuration']['Birthdays'] = $configured;
+    call($module, 'syncBirthdays', call($module, 'configuredBirthdays'), $userChange);
+
+    return $GLOBALS['configuration']['Birthdays'];
+}
+$default = (new ReflectionClassConstant(PIXOOEnergyViewer::class, 'BIRTHDAYS_DEFAULT'))->getValue();
+$named = '[{"Day":22,"Month":1,"Name":"Jörg","Year":1980}]';
+check('neue Instanz bekommt die Vorgabe', $default, applyBirthdays($module, '', true, false));
+check('Formular übernommen', $named, applyBirthdays($module, $named, false, true));
+check('Update, Eigenschaft leer', $named, applyBirthdays($module, '', true, false));
+check('Update, offene Änderung durch Vorgaben', $named, applyBirthdays($module, '', true, true));
+check('Update, alter Stand', $named, applyBirthdays($module, $default, true, false));
+check('Anzeige liest Sicherung', 'Jörg', (static function () use ($module): string {
+    $GLOBALS['configuration']['Birthdays'] = '';
+
+    return call($module, 'readBirthdays')[0]['Name'];
+})());
+check('Änderung ohne HasChanges', $default, applyBirthdays($module, $default, false, false));
+check('alle gelöscht', '[]', applyBirthdays($module, '[]', false, true));
+check('gelöscht bleibt gelöscht', '[]', applyBirthdays($module, '', true, false));
+array_map('unlink', glob($kernelDir . '/storage/*'));
+check('erste Version mit Sicherung behält die Liste', $named, applyBirthdays($module, $named, true, false));
+check('danach gesichert', $named, applyBirthdays($module, '', true, false));
+array_map('unlink', glob($kernelDir . '/storage/*'));
+rmdir($kernelDir . '/storage');
+$module->buffers = [];
 
 // Heute in der Liste: Vorrang vor allem anderen, Schalter und Vorschau wirken.
 $GLOBALS['configuration']['Birthdays'] = json_encode([['Day' => (int) date('j'), 'Month' => (int) date('n'), 'Name' => 'Eva', 'Year' => (int) date('Y') - 5]]);

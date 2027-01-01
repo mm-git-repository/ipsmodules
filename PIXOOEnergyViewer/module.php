@@ -20,7 +20,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
     private const MODULE_VERSION = '1.12';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 73;
+    private const MODULE_BUILD = 74;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -231,7 +231,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         $this->RegisterPropertyBoolean('PixooShowClock', false);
         $this->RegisterPropertyBoolean('PixooShowDate', false);
         $this->RegisterPropertyInteger('PixooDateFormat', 0);
-        $this->RegisterPropertyString('Birthdays', self::BIRTHDAYS_DEFAULT);
+        // Leer = nie gesetzt oder beim Update verloren, siehe syncBirthdays().
+        $this->RegisterPropertyString('Birthdays', '');
 
         if (!IPS_VariableProfileExists('SMAPX.Watt')) {
             IPS_CreateVariableProfile('SMAPX.Watt', 2);
@@ -353,7 +354,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'PixooShowClock' => false,
             'PixooShowDate' => false,
             'PixooDateFormat' => 0,
-            'Birthdays' => self::BIRTHDAYS_DEFAULT,
+            'Birthdays' => '',
         ];
     }
 
@@ -550,6 +551,8 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     {
         try {
             $configSnapshot = $this->takeSourceVariableConfigurationSnapshot();
+            $birthdaysBefore = $this->configuredBirthdays();
+            $userChange = function_exists('IPS_HasChanges') && IPS_HasChanges($this->InstanceID);
             $this->ensureConfigurationDefaults();
             $creating = $this->getInstanceStatus() === self::IS_CREATING;
             $invokeParent = $this->shouldInvokeParentApplyChanges();
@@ -583,6 +586,9 @@ class PIXOOEnergyViewer extends IPSModuleStrict
                     $restoredFromBackup . ' Quellvariablen-Property(s) aus Backup-Datei/Puffer wiederhergestellt.',
                     0
                 );
+            }
+            if ($this->syncBirthdays($birthdaysBefore, $userChange)) {
+                parent::ApplyChanges();
             }
             $captured = $this->captureSourceVariableIdsFromAllSources();
             if ($this->backupHasRequiredSourceVariables($captured)) {
@@ -4648,21 +4654,96 @@ class PIXOOEnergyViewer extends IPSModuleStrict
     /** @return array<int, mixed> Zeilen der Geburtstagsliste */
     private function readBirthdays(): array
     {
+        $raw = $this->configuredBirthdays();
+        if ($raw === '') {
+            $raw = $this->loadBirthdayBackup() ?? self::BIRTHDAYS_DEFAULT;
+        }
+        $list = json_decode($raw, true);
+
+        return is_array($list) ? $list : [];
+    }
+
+    /** Liste aus der Instanz-Konfiguration als JSON, '' wenn sie fehlt. */
+    private function configuredBirthdays(): string
+    {
         $values = $this->getPersistedConfigurationValues();
         if ($values !== null && array_key_exists('Birthdays', $values)) {
             $raw = $values['Birthdays'];
-        } else {
-            try {
-                $raw = $this->ReadPropertyString('Birthdays');
-            } catch (\Throwable) {
-                $raw = self::BIRTHDAYS_DEFAULT;
+            if (is_array($raw)) {
+                return (string) json_encode($raw, JSON_UNESCAPED_UNICODE);
             }
-        }
-        if (is_string($raw)) {
-            $raw = json_decode($raw, true);
-        }
 
-        return is_array($raw) ? $raw : [];
+            return is_string($raw) ? trim($raw) : '';
+        }
+        try {
+            return trim($this->ReadPropertyString('Birthdays'));
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /**
+     * Gleicht Geburtstagsliste und Sicherungsdatei ab. Ein Modulupdate setzt Eigenschaften teils zurück.
+     * Nach dem Laden gilt deshalb die Datei, danach jede im Formular übernommene Liste, auch eine leere.
+     *
+     * @return bool true, wenn die Eigenschaft zurückgeschrieben wurde und übernommen werden muss
+     */
+    private function syncBirthdays(string $before, bool $userChange): bool
+    {
+        $current = $this->configuredBirthdays();
+        if ($current === '') {
+            $current = $before;
+        }
+        // Puffer sind nach dem Laden leer: der erste Lauf stammt dann nicht vom Formular.
+        $loaded = $this->GetBuffer('BirthdaysLoaded') === '1';
+        $this->SetBuffer('BirthdaysLoaded', '1');
+
+        $backup = $this->loadBirthdayBackup();
+        $valid = is_array(json_decode($current, true));
+        if ($valid && ($userChange || $loaded || $backup === null)) {
+            $target = $current;
+        } else {
+            $target = $backup ?? self::BIRTHDAYS_DEFAULT;
+        }
+        if ($target !== $backup) {
+            $this->writeBirthdayBackup($target);
+        }
+        if ($target === $this->configuredBirthdays() || !function_exists('IPS_SetProperty')) {
+            return false;
+        }
+        IPS_SetProperty($this->InstanceID, 'Birthdays', $target);
+        $this->SendDebug('Konfiguration', 'Geburtstagsliste aus der Sicherung wiederhergestellt.', 0);
+
+        return true;
+    }
+
+    private function getBirthdayBackupFilePath(): string
+    {
+        $path = $this->getSourceVariableBackupFilePath();
+
+        return $path === '' ? '' : str_replace('_sourcevars.json', '_birthdays.json', $path);
+    }
+
+    /** Gesicherte Liste als JSON, null ohne lesbare Sicherung. */
+    private function loadBirthdayBackup(): ?string
+    {
+        $path = $this->getBirthdayBackupFilePath();
+        if ($path === '' || !is_readable($path)) {
+            return null;
+        }
+        $raw = @file_get_contents($path);
+
+        return is_string($raw) && is_array(json_decode($raw, true)) ? $raw : null;
+    }
+
+    private function writeBirthdayBackup(string $json): void
+    {
+        $path = $this->getBirthdayBackupFilePath();
+        if ($path === '') {
+            return;
+        }
+        $ok = @file_put_contents($path, $json, LOCK_EX) !== false;
+        $this->SendDebug('Konfiguration', 'Geburtstage ' . ($ok ? 'gesichert: ' : 'NICHT gesichert: ') . $path, 0);
     }
 
     /** @return array{0: int, 1: string} Alter (0 = ohne) und Name aus "Alter|NAME" */
