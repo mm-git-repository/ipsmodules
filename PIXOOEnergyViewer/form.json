@@ -209,10 +209,17 @@
                     "name": "ShowGridTotalButton",
                     "caption": "Netzbezug heute",
                     "onClick": "SMAPX_ToggleDisplayOptionFromForm($id, 'ShowGridTotal');"
-                },
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Geburtstage und Feiertage",
+            "expanded": false,
+            "items": [
                 {
                     "type": "Label",
-                    "caption": "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik."
+                    "caption": "Nur im Grafikmodus. An Geburtstagen, gesetzlichen Feiertagen (bundesweit), im Advent, an Silvester, Valentinstag und Halloween (31.10.) schmückt sich das Bild. Ein Geburtstag hat Vorrang vor dem Feiertag. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik."
                 },
                 {
                     "type": "RowLayout",
@@ -230,6 +237,48 @@
                             "onClick": "SMAPX_CycleHolidayPreviewFromForm($id);"
                         }
                     ]
+                },
+                {
+                    "type": "List",
+                    "name": "Birthdays",
+                    "caption": "Geburtstage",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Tag",
+                            "name": "Day",
+                            "width": "100px",
+                            "add": 1,
+                            "edit": { "type": "NumberSpinner", "minimum": 1, "maximum": 31 }
+                        },
+                        {
+                            "caption": "Monat",
+                            "name": "Month",
+                            "width": "100px",
+                            "add": 1,
+                            "edit": { "type": "NumberSpinner", "minimum": 1, "maximum": 12 }
+                        },
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "auto",
+                            "add": "",
+                            "edit": { "type": "ValidationTextBox" }
+                        },
+                        {
+                            "caption": "Geburtsjahr (0 = ohne Alter)",
+                            "name": "Year",
+                            "width": "240px",
+                            "add": 0,
+                            "edit": { "type": "NumberSpinner", "minimum": 0, "maximum": 2100 }
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Auf dem Pixoo ist Platz für etwa sechs Buchstaben, längere Namen werden gekürzt. Nach Änderungen an der Liste „Übernehmen“ drücken."
                 }
             ]
         },

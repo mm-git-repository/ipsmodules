@@ -99,7 +99,14 @@
             "✔ Feiertags-Deko": "✔ Feiertags-Deko",
             "Feiertags-Deko anzeigen": "Feiertags-Deko anzeigen",
             "Deko-Vorschau": "Deko-Vorschau",
-            "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.": "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik."
+            "Geburtstage und Feiertage": "Geburtstage und Feiertage",
+            "Nur im Grafikmodus. An Geburtstagen, gesetzlichen Feiertagen (bundesweit), im Advent, an Silvester, Valentinstag und Halloween (31.10.) schmückt sich das Bild. Ein Geburtstag hat Vorrang vor dem Feiertag. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.": "Nur im Grafikmodus. An Geburtstagen, gesetzlichen Feiertagen (bundesweit), im Advent, an Silvester, Valentinstag und Halloween (31.10.) schmückt sich das Bild. Ein Geburtstag hat Vorrang vor dem Feiertag. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.",
+            "Geburtstage": "Geburtstage",
+            "Tag": "Tag",
+            "Monat": "Monat",
+            "Name": "Name",
+            "Geburtsjahr (0 = ohne Alter)": "Geburtsjahr (0 = ohne Alter)",
+            "Auf dem Pixoo ist Platz für etwa sechs Buchstaben, längere Namen werden gekürzt. Nach Änderungen an der Liste „Übernehmen“ drücken.": "Auf dem Pixoo ist Platz für etwa sechs Buchstaben, längere Namen werden gekürzt. Nach Änderungen an der Liste „Übernehmen“ drücken."
         },
         "de_DE": {
             "Vorschau": "Vorschau",
@@ -200,7 +207,14 @@
             "✔ Feiertags-Deko": "✔ Feiertags-Deko",
             "Feiertags-Deko anzeigen": "Feiertags-Deko anzeigen",
             "Deko-Vorschau": "Deko-Vorschau",
-            "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.": "Feiertags-Deko (nur Grafikmodus): zeigt an gesetzlichen Feiertagen (bundesweit) sowie an Advent, Silvester, Valentinstag und Halloween (31.10.) kleine Pixel-Motive am Haus. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik."
+            "Geburtstage und Feiertage": "Geburtstage und Feiertage",
+            "Nur im Grafikmodus. An Geburtstagen, gesetzlichen Feiertagen (bundesweit), im Advent, an Silvester, Valentinstag und Halloween (31.10.) schmückt sich das Bild. Ein Geburtstag hat Vorrang vor dem Feiertag. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.": "Nur im Grafikmodus. An Geburtstagen, gesetzlichen Feiertagen (bundesweit), im Advent, an Silvester, Valentinstag und Halloween (31.10.) schmückt sich das Bild. Ein Geburtstag hat Vorrang vor dem Feiertag. „Deko-Vorschau“ schaltet alle Motive zum Testen durch und danach zurück auf Automatik.",
+            "Geburtstage": "Geburtstage",
+            "Tag": "Tag",
+            "Monat": "Monat",
+            "Name": "Name",
+            "Geburtsjahr (0 = ohne Alter)": "Geburtsjahr (0 = ohne Alter)",
+            "Auf dem Pixoo ist Platz für etwa sechs Buchstaben, längere Namen werden gekürzt. Nach Änderungen an der Liste „Übernehmen“ drücken.": "Auf dem Pixoo ist Platz für etwa sechs Buchstaben, längere Namen werden gekürzt. Nach Änderungen an der Liste „Übernehmen“ drücken."
         }
     }
 }
