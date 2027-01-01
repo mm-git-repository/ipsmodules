@@ -239,6 +239,57 @@
                     ]
                 },
                 {
+                    "type": "Label",
+                    "caption": "Helligkeit der Deko. Messwerte, Name, Alter und Jahreszahl bleiben voll hell. Zwischenwerte gehen über die Variable „Deko-Helligkeit“."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "Button",
+                            "name": "HolidayBrightness30Button",
+                            "caption": "30 %",
+                            "onClick": "SMAPX_SetHolidayBrightnessFromForm($id, 30);"
+                        },
+                        {
+                            "type": "Button",
+                            "name": "HolidayBrightness40Button",
+                            "caption": "40 %",
+                            "onClick": "SMAPX_SetHolidayBrightnessFromForm($id, 40);"
+                        },
+                        {
+                            "type": "Button",
+                            "name": "HolidayBrightness50Button",
+                            "caption": "50 %",
+                            "onClick": "SMAPX_SetHolidayBrightnessFromForm($id, 50);"
+                        },
+                        {
+                            "type": "Button",
+                            "name": "HolidayBrightness60Button",
+                            "caption": "60 %",
+                            "onClick": "SMAPX_SetHolidayBrightnessFromForm($id, 60);"
+                        },
+                        {
+                            "type": "Button",
+                            "name": "HolidayBrightness70Button",
+                            "caption": "70 %",
+                            "onClick": "SMAPX_SetHolidayBrightnessFromForm($id, 70);"
+                        },
+                        {
+                            "type": "Button",
+                            "name": "HolidayBrightness80Button",
+                            "caption": "80 %",
+                            "onClick": "SMAPX_SetHolidayBrightnessFromForm($id, 80);"
+                        },
+                        {
+                            "type": "Button",
+                            "name": "HolidayBrightness100Button",
+                            "caption": "100 %",
+                            "onClick": "SMAPX_SetHolidayBrightnessFromForm($id, 100);"
+                        }
+                    ]
+                },
+                {
                     "type": "List",
                     "name": "Birthdays",
                     "caption": "Geburtstage",

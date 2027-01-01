@@ -256,13 +256,21 @@ final class PixooHolidays
 
     /**
      * Legt die Deko um das fertige Bild: Hintergrund nur in freie Flächen, Dachmotive mit Abstand zu Texten,
-     * Texte und Symbole liegen immer oben.
+     * Texte und Symbole liegen immer oben. Nur die Deko wird mit $brightness (Prozent) gedimmt.
      *
      * @param list<int> $base Linien, PV, Mast, Batterie, Haus
      * @param list<int> $text Zahlen, Wetter, Datum, Name
      * @return list<int>
      */
-    public static function compose(array $base, array $text, string $theme, ?int $phase, bool $hasName, bool $hasAge): array
+    public static function compose(
+        array $base,
+        array $text,
+        string $theme,
+        ?int $phase,
+        bool $hasName,
+        bool $hasAge,
+        int $brightness = 100
+    ): array
     {
         $background = [];
         $roof = [];
@@ -273,14 +281,14 @@ final class PixooHolidays
         $out = $base;
         foreach ($background as $index => $rgb) {
             if (!self::touches($base, $index) && !self::touches($text, $index)) {
-                $out[$index] = $rgb;
+                $out[$index] = self::dim($rgb, $brightness);
             }
         }
         $visible = array_filter($roof, static fn (int $index): bool => !self::touches($text, $index), ARRAY_FILTER_USE_KEY);
         // Ragt ein langer Messwert weit ins Dach, blieben nur Bruchstücke: dann lieber ohne Dachmotiv.
         if (count($visible) * 3 >= count($roof) * 2) {
             foreach ($visible as $index => $rgb) {
-                $out[$index] = $rgb;
+                $out[$index] = self::dim($rgb, $brightness);
             }
         }
         foreach ($text as $index => $rgb) {
@@ -290,6 +298,16 @@ final class PixooHolidays
         }
 
         return $out;
+    }
+
+    private static function dim(int $rgb, int $percent): int
+    {
+        if ($percent >= 100) {
+            return $rgb;
+        }
+        $channel = static fn (int $value): int => intdiv($value * max(0, $percent) + 50, 100);
+
+        return ($channel($rgb >> 16) << 16) | ($channel(($rgb >> 8) & 0xff) << 8) | $channel($rgb & 0xff);
     }
 
     /** Liegt auf dem Pixel oder direkt daneben schon etwas? */

@@ -148,7 +148,9 @@ $module->variables['ShowHolidays'] = true;
 $module->buffers = [];
 
 $public = array_map(static fn (ReflectionMethod $m): string => $m->getName(), (new ReflectionClass($module))->getMethods(ReflectionMethod::IS_PUBLIC));
-check('keine neue öffentliche Deko-Methode außer der Vorschau', ['CycleHolidayPreviewFromForm'], array_values(preg_grep('/holiday|birthday/i', $public)));
+$deko = array_values(preg_grep('/holiday|birthday/i', $public));
+sort($deko);
+check('öffentlich sind nur die Formular-Methoden', ['CycleHolidayPreviewFromForm', 'SetHolidayBrightnessFromForm'], $deko);
 
 // ---------------------------------------------------------------- Bild
 $typical = [
@@ -202,6 +204,35 @@ foreach (['typisch' => $typical, 'lang' => $long, 'leer' => $bare] as $set => $v
     }
 }
 check('ohne Thema keine Deko', render($module, $typical, '', '', null), render($module, $typical, '', '12|X', null));
+
+// ---------------------------------------------------------------- Helligkeit
+foreach ($cases as [$theme, $birthday]) {
+    $plain = render($module, $typical, '', '', 1);
+    $full = render($module, $typical, $theme, $birthday, 1);
+    check($theme . ': 100 % ist Standard', $full, render($module, $typical + ['dim' => 100], $theme, $birthday, 1));
+    $half = render($module, $typical + ['dim' => 50], $theme, $birthday, 1);
+    $wrong = 0;
+    $dimmed = 0;
+    foreach ($full as $i => $rgb) {
+        $expected = (intdiv(($rgb >> 16) + 1, 2) << 16) | (intdiv((($rgb >> 8) & 0xff) + 1, 2) << 8) | intdiv(($rgb & 0xff) + 1, 2);
+        if ($half[$i] === $rgb) {
+            continue;
+        }
+        // Gedimmt werden darf nur, was die Deko verändert hat.
+        if ($half[$i] === $expected && $rgb !== $plain[$i]) {
+            $dimmed++;
+        } else {
+            $wrong++;
+        }
+    }
+    check($theme . ': nur Deko gedimmt', 0, $wrong);
+    check($theme . ': Deko gedimmt', true, $dimmed >= 30);
+}
+check('Startwert', 60, call($module, 'holidayBrightness'));
+$module->variables['HolidayBrightness'] = 3;
+check('Untergrenze', 10, call($module, 'holidayBrightness'));
+$module->variables['HolidayBrightness'] = 85;
+check('Zwischenwert', 85, call($module, 'holidayBrightness'));
 
 // ---------------------------------------------------------------- Übersichten
 function writePng(string $path, array $frames, int $columns, int $scale): void

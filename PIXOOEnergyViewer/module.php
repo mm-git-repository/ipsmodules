@@ -6,15 +6,21 @@ require_once __DIR__ . '/libs/PixooHolidays.php';
 
 class PIXOOEnergyViewer extends IPSModuleStrict
 {
+    /** Helligkeit der Feiertags- und Geburtstags-Deko in Prozent. Texte und Messwerte bleiben voll hell. */
+    private const HOLIDAY_BRIGHTNESS_DEFAULT = 60;
+    private const HOLIDAY_BRIGHTNESS_MIN = 10;
+    /** Knöpfe im Formular; die Modulvariable erlaubt auch Zwischenwerte. */
+    private const HOLIDAY_BRIGHTNESS_BUTTONS = [30, 40, 50, 60, 70, 80, 100];
+
     /** Vorgabe der Geburtstagsliste, im Formular änderbar. Year 0 = ohne Alter. */
     private const BIRTHDAYS_DEFAULT = '[{"Day":22,"Month":1,"Name":"","Year":0},{"Day":3,"Month":4,"Name":"","Year":0},'
         . '{"Day":23,"Month":5,"Name":"","Year":0},{"Day":5,"Month":12,"Name":"","Year":0}]';
 
     private const LIBRARY_ID = '{078F2CCC-248B-E9F8-37A2-89E15868706B}';
     /** SemVer — bei funktionalen Änderungen anheben; parallel library.json pflegen */
-    private const MODULE_VERSION = '1.11';
+    private const MODULE_VERSION = '1.12';
     /** Build-Zähler — bei jedem Deploy +1; parallel library.json pflegen */
-    private const MODULE_BUILD = 72;
+    private const MODULE_BUILD = 73;
 
     /** Persistiert die sechs Quellvariablen-IDs (überlebt IPS-Neustart). */
     private const SOURCE_VAR_ID_BACKUP_BUFFER = 'SourceVariableIdBackup';
@@ -1352,6 +1358,18 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         if ($freshHolidays) {
             $this->SetValue('ShowHolidays', true);
         }
+        if (!IPS_VariableProfileExists('SMAPX.DekoBrightness')) {
+            IPS_CreateVariableProfile('SMAPX.DekoBrightness', 1);
+            IPS_SetVariableProfileText('SMAPX.DekoBrightness', '', ' %');
+            IPS_SetVariableProfileValues('SMAPX.DekoBrightness', self::HOLIDAY_BRIGHTNESS_MIN, 100, 5);
+        }
+        $brightnessPres = $usePresArray ? ['PROFILE' => 'SMAPX.DekoBrightness'] : 'SMAPX.DekoBrightness';
+        $freshBrightness = $this->moduleVariableMissing('HolidayBrightness');
+        $this->RegisterVariableInteger('HolidayBrightness', 'Deko-Helligkeit', $brightnessPres, 20);
+        $this->EnableAction('HolidayBrightness');
+        if ($freshBrightness) {
+            $this->SetValue('HolidayBrightness', self::HOLIDAY_BRIGHTNESS_DEFAULT);
+        }
     }
 
     private static function ensureKwhProfile(): void
@@ -1452,6 +1470,33 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         }
     }
 
+    private function holidayBrightness(): int
+    {
+        try {
+            $percent = (int) $this->GetValue('HolidayBrightness');
+        } catch (\Throwable) {
+            $percent = 0;
+        }
+        if ($percent <= 0) {
+            return self::HOLIDAY_BRIGHTNESS_DEFAULT;
+        }
+
+        return max(self::HOLIDAY_BRIGHTNESS_MIN, min(100, $percent));
+    }
+
+    private function setHolidayBrightness(int $percent): void
+    {
+        $this->SetValue('HolidayBrightness', max(self::HOLIDAY_BRIGHTNESS_MIN, min(100, $percent)));
+        $this->repaintAfterDisplayOptionChange();
+    }
+
+    /** Formular-Knopf wählt die Helligkeit der Deko und schickt das Bild neu. */
+    public function SetHolidayBrightnessFromForm(int $percent): void
+    {
+        $this->setHolidayBrightness($percent);
+        $this->refreshDisplayOptionForm();
+    }
+
     /** @param array<int, mixed> $elements */
     private function applyDisplayOptionFormState(array &$elements): void
     {
@@ -1460,6 +1505,11 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             $this->setFormButtonState($elements, $button, ($on ? '✔ ' : '') . $caption, true);
         }
         $this->setFormButtonState($elements, 'HolidayPreviewButton', $this->holidayPreviewButtonCaption(), true);
+        $brightness = $this->holidayBrightness();
+        foreach (self::HOLIDAY_BRIGHTNESS_BUTTONS as $level) {
+            $selected = $brightness === $level;
+            $this->setFormButtonState($elements, 'HolidayBrightness' . $level . 'Button', ($selected ? '✔ ' : '') . $level . ' %', !$selected);
+        }
         $format = $this->displayDateFormat();
         foreach ($this->dateFormatLabels() as $index => $label) {
             $selected = $format === $index;
@@ -1476,6 +1526,12 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         }
         $this->UpdateFormField('HolidayPreviewButton', 'caption', $this->holidayPreviewButtonCaption());
         $this->UpdateFormField('HolidayPreviewButton', 'enabled', true);
+        $brightness = $this->holidayBrightness();
+        foreach (self::HOLIDAY_BRIGHTNESS_BUTTONS as $level) {
+            $selected = $brightness === $level;
+            $this->UpdateFormField('HolidayBrightness' . $level . 'Button', 'caption', ($selected ? '✔ ' : '') . $level . ' %');
+            $this->UpdateFormField('HolidayBrightness' . $level . 'Button', 'enabled', !$selected);
+        }
         $format = $this->displayDateFormat();
         foreach ($this->dateFormatLabels() as $index => $label) {
             $selected = $format === $index;
@@ -1594,6 +1650,10 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         }
         if (in_array($Ident, ['ShowWeather', 'ShowTemperature', 'ShowClock', 'ShowDate', 'ShowHouseTotal', 'ShowGridTotal', 'ShowHolidays'], true)) {
             $this->setDisplayOption($Ident, (bool) $Value);
+            return;
+        }
+        if ($Ident === 'HolidayBrightness') {
+            $this->setHolidayBrightness((int) $Value);
             return;
         }
         if ($Ident === 'DateFormat') {
@@ -4028,6 +4088,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'gridDay' => $this->dayKwhText('ShowGridTotal', 'GridDayKwh'),
             'holiday' => $holiday['theme'],
             'birthday' => $holiday['birthday'],
+            'dim' => $holiday['theme'] === '' ? 100 : $this->holidayBrightness(),
         ];
         if ($this->readConfiguredPropertyBoolean('PixooShowSmardPrice')) {
             $shown['smard'] = $this->getSmardEurPerMwhForDisplay();
@@ -4071,6 +4132,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             'gridDay' => isset($decoded['gridDay']) ? (string) $decoded['gridDay'] : '',
             'holiday' => isset($decoded['holiday']) ? (string) $decoded['holiday'] : '',
             'birthday' => isset($decoded['birthday']) ? (string) $decoded['birthday'] : '',
+            'dim' => isset($decoded['dim']) ? (int) $decoded['dim'] : 100,
         ];
     }
 
@@ -4118,6 +4180,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
             (string) ($values['gridDay'] ?? ''),
             (string) ($values['holiday'] ?? ''),
             (string) ($values['birthday'] ?? ''),
+            (string) ($values['dim'] ?? ''),
         ];
         if ($this->readConfiguredPropertyBoolean('PixooShowSmardPrice')) {
             $smard = array_key_exists('smard', $values) ? $values['smard'] : $this->getSmardEurPerMwhForDisplay();
@@ -4463,7 +4526,7 @@ class PIXOOEnergyViewer extends IPSModuleStrict
         }
 
         [$age, $name] = self::splitBirthday($birthday);
-        $px = PixooHolidays::compose($base, $px, $holiday, $phase, $name !== '', $age > 0);
+        $px = PixooHolidays::compose($base, $px, $holiday, $phase, $name !== '', $age > 0, (int) ($values['dim'] ?? 100));
 
         $out = '';
         foreach ($px as $rgb) {
